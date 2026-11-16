@@ -2,13 +2,19 @@
 
 The reference Kobo is an Aura ONE (product 373, Mk6, 512 MB of RAM) on firmware 4.38.23171, running KOReader v2026.07.1 (updated 2026-11-15), which is launched by KFMon or NickelMenu. Speed tuning is in `speed-kobo.md`.
 
+## Install KOReader (not re-tested from scratch here; the reference Kobo already had it)
+1. Mac: put an empty `.metadata_never_index` file in the Kobo root (`/Volumes/KOBOeReader`) before copying anything.
+2. NickelMenu: copy its `KoboRoot.tgz` (from https://pgaskin.net/NickelMenu/) to `.kobo/` on the Kobo, eject, and let it reboot and install.
+3. Unzip `downloads/koreader-kobo-*.zip` into `.adds/` so you get `.adds/koreader/`.
+4. Create `.adds/nm/koreader` containing `menu_item:main:KOReader:cmd_spawn:quiet:exec /mnt/onboard/.adds/koreader/koreader.sh`.
+5. Eject with `sync; diskutil unmount /Volumes/KOBOeReader`. KOReader is now in the main menu (bottom right). KFMon (an icon-tap launcher) is optional and needed only for [koboot](koboot/koboot.md).
+
 ## Hooking it into ink (verified 2026-11-15)
-1. With the Kobo on USB, copy the key to `.adds/koreader/settings/SSH/authorized_keys`. In `settings.reader.lua` set `SSH_autostart = true`, `SSH_key_only_auth = true`, `SSH_allow_no_password = false` and `auto_restore_wifi = true`. KOReader is not running during USB mass storage, so editing the file then is safe. After that, KOReader starts SSH and Wi-Fi itself on every launch.
-   - Spotlight on the Mac can block the eject for minutes. Wait for it; never force it.
-2. Create a key with `ssh-keygen -t ed25519 -f ~/.ssh/kobo_ed25519 -N ''`, then copy its `.pub` file there over USB.
-3. Add the device to `~/.config/ink/devices.json`:
-   `"kobo": {"key": "~/.ssh/kobo_ed25519", "port": 2222, "host_alias": "kobo"}`
-4. Run `ink -d kobo find`, then `ink -d kobo info`, then `ink -d kobo shot`.
+README step 3 is the short path. What the reference Kobo uses:
+1. With the Kobo on USB, copy `~/.ssh/kobo_ed25519.pub` (made by `install.sh`) to `.adds/koreader/settings/SSH/authorized_keys`. In `.adds/koreader/settings.reader.lua` (it exists after KOReader's first start) set `SSH_autostart = true`, `SSH_key_only_auth = true`, `SSH_allow_no_password = false` and `auto_restore_wifi = true`. KOReader is not running during USB mass storage, so editing the file then is safe. After that, KOReader starts SSH and Wi-Fi itself on every launch.
+   - Spotlight on the Mac can block the eject for minutes. `.metadata_never_index` in the root prevents it; otherwise wait, never force.
+2. `~/.config/ink/devices.json` already has a `kobo` entry from ink's first run.
+3. Run `ink -d kobo find`, then `ink -d kobo info`, then `ink -d kobo shot`.
 
 ## What works (verified 2026-11-15)
 - `find`, `info`, `shot`, `tap`, `time`, `get`, `set`, `stop`, `start` and `restart` all work. `ink sh` takes piped stdin, which is how big files go up.

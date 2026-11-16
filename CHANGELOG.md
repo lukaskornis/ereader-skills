@@ -36,4 +36,4 @@
 - 2026-11-16 · Shelf and patches verified on the Kindle; page turns Fast / Quality toggle in the reader menu and gestures, Quality by default on Kindle; kindle.md · ~45 min
 - 2026-11-16 · Shelf covers from Open Library while online, scaled and cached per book, local covers as fallback; verified on the Kobo, Kindle offline · ~35 min
 - 2026-11-16 · Shelf book menu "Send to…": upload a book to another reader by its 4-letter code through bookdrop.cc, with progress; verified Kobo to server · ~15 min
-- 2026-11-16 · Kindle parity merge checklist and audit; README dry run pending · ~10 min
+- 2026-11-16 · Kindle parity merge checklist and audit, README and setup docs fixed after a cold-reader dry run · ~25 min

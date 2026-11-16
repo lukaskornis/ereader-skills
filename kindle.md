@@ -3,9 +3,8 @@
 The reference Kindle is a Touch 2014 (KT2, "Basic Bourbon", 600x800, 8 bpp, no front light, one slow core) running KOReader v2026.07.1. Jailbreak and install are in `kindle-jailbreak.md` and `koreader-install.md`; speed in `speed.md`.
 
 ## Hooking it into ink (verified 2026-11-16)
-1. Create a key with `ssh-keygen -t ed25519 -f ~/.ssh/kindle_ed25519 -N ''` and put its `.pub` in `koreader/settings/SSH/authorized_keys` over USB. Eject with `sync; diskutil unmount`, never force.
-2. Add the device to `~/.config/ink/devices.json`:
-   `"kindle": {"key": "~/.ssh/kindle_ed25519", "port": 2222, "host_alias": "kindle"}`
+1. Put `~/.ssh/kindle_ed25519.pub` (made by `install.sh`) in `koreader/settings/SSH/authorized_keys` over USB. Eject with `sync; diskutil unmount`, never force.
+2. `~/.config/ink/devices.json` already has a `kindle` entry from ink's first run.
 3. Launch KOReader from the library with `KOReader.sh` (in `documents/`): it sets the `performance` governor and keeps the stock UI off.
 4. `ink -d kindle find`, then `info`, `shot`, `install`.
 5. `ink awake on` while working, `off` when done: it drains the battery.

@@ -2,7 +2,9 @@
 
 After every boot, Nickel comes up as usual, then a white band says "Starting KOReader / Tap to stay in Nickel" for 3 s. A tap keeps Nickel; no tap launches KOReader through KFMon, exactly as a tap on `koreader.png` would. Exiting KOReader brings Nickel back (`reboot_on_exit=false` in `.adds/kfmon/config/koreader.ini`).
 
-Built for the Aura ONE (1404 px wide band), firmware 4.38.23171, KFMon 1.4.6, NickelMenu.
+Built for the Aura ONE (1404 px wide band), firmware 4.38.23171, KFMon 1.4.6, NickelMenu. Tested on the Aura ONE only; other models need the band width changed.
+
+Needs KFMon (https://github.com/NiLuJe/kfmon, launches KOReader from the `koreader.png` icon) and NickelMenu installed, and ink working (README step 3).
 
 ## Files
 | Here | On the Kobo | Job |

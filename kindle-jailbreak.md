@@ -20,12 +20,12 @@ Verified on a Kindle Basic 7th gen (KT2, "Bourbon", Wario platform) running firm
    3. Copy `file__0.localstorage` to `.active_content_sandbox/browser/resource/LocalStorage/` in the root (create the folders if missing, overwrite the file). The folder is hidden: in Finder press Cmd-Shift-. to see it.
    4. Eject safely.
    5. Open the Experimental Browser (Menu > Experimental Browser). It freezes and crashes. That is expected.
-   6. Wait up to 5 minutes. The Kindle reboots and shows an "Application Error" or "Collecting Debug Info" popup: the jailbreak worked. If not, read `kindlebreak_log.txt` in the USB root.
-2. **Universal hotfix** (`Update_hotfix_universal.bin`, KindleModding, GPL-3). Copy it to the Kindle root, eject, then run Settings > Menu > Update Your Kindle. It keeps the jailbreak through updates and adds the "Run Hotfix" booklet to the library; open that booklet once.
+   6. Wait up to 5 minutes. The Kindle reboots and shows an "Application Error" or "Collecting Debug Info" popup: the jailbreak worked. If not, read `kindlebreak_log.txt` in the USB root, check your firmware is one KindleBreak supports, restart (Settings > Restart) and repeat from step 1.5 once. Still failing: ask at https://kindlemodding.org.
+2. **Universal hotfix** (`Update_hotfix_universal.bin`, KindleModding, GPL-3). Copy it to the Kindle root, eject, then go Home > Menu (≡) > Settings > Menu (≡) > Update Your Kindle. Airplane mode stays on: the update file is local. It keeps the jailbreak through updates and adds the "Run Hotfix" booklet to the library; open that booklet once.
 3. **KUAL** (`PEKI.zip`, Penguins' Epic KUAL Installer). Unzip it to the root. It provides `extensions/` and the KUAL launcher in the library.
 4. **MRPI** (`kual-mrinstaller-khf.zip`, NiLuJe). Unzip it to the root; it puts `extensions/MRInstaller` and `mrpackages/` there.
 5. **Block OTA** (`renameotabin.zip`, hius07). Unzip it into `extensions/`, then run KUAL > Rename OTA Binaries > Rename.
-   - Verify over USB or SSH: `/usr/bin/otaupd` and `/usr/bin/otav3` are now `.bck`.
+   - `/usr/bin` is not visible over USB. Once ink works (README step 3), verify: `ink -d kindle sh ls /usr/bin/ota*` shows `.bck` names.
    - After that, airplane mode can be turned off.
 
 Next: `koreader-install.md`.
