@@ -25,7 +25,7 @@ Each item says UNVERIFIED until it was tested on the device; then it gets the da
 6. Wi-Fi (applied 2026-11-15): leave it on during dev sessions, since SSH needs it. `auto_restore_wifi = true` is set so it comes back after a restart.
 
 ## Shell-level checks
-- Governor (2026-11-15): interactive, conservative, ondemand, userspace, powersave and performance are offered, at 396 or 996 MHz. The user patch `patches/2-cpu-performance.lua` (pack copy: `kobo-patch-cpu-performance.lua`) sets performance at every KOReader start; Settings > Device > Full CPU speed switches it to interactive at once (setting `cpu_performance`, on by default; verified 2026-11-15). It was stage 1 until the toggle: `G_reader_settings` is nil at stage 1 and survives OTA updates. koreader.sh puts the old governor back on exit. The battery cost is unmeasured.
+- Governor (2026-11-15): interactive, conservative, ondemand, userspace, powersave and performance are offered, at 396 or 996 MHz. The user patch `patches/2-cpu-performance.lua` (pack copy: `patch-cpu-performance.lua`) sets performance at every KOReader start; Settings > Device > Full CPU speed switches it to interactive at once (setting `cpu_performance`, on by default; verified 2026-11-15). It was stage 1 until the toggle: `G_reader_settings` is nil at stage 1 and survives OTA updates. koreader.sh puts the old governor back on exit. The battery cost is unmeasured.
 - Standby: `/sys/power/state` offers `standby mem` (2026-11-15). `auto_standby_timeout_seconds` is still -1. Setting it to 4 is UNVERIFIED: test wake by hand first. Standby is refused while Wi-Fi is on, so dev sessions don't see it.
 - Sleep screen: leave `screensaver_type` on `disable`. A cover image adds decode time to every sleep and wake.
 
@@ -47,7 +47,7 @@ Seconds from `showReader`: "Opening file" popup painted 0.05 to 0.07, `openDocum
 - The reader showed itself with a full GC16 flash, and KOReader blocked 0.6 s on it. The Shelf now turns that flash into a partial "ui" (AUTO) when it opens a book: the UI is free 0.6 s sooner and panel done went 2.25 to 2.03 s. Ghosting check by the owner pending.
 
 ## Fast page-turn patch (installed 2026-11-15, ghosting check by the owner pending)
-- `patches/2-fast-page-turn.lua` (pack copy `kobo-patch-fast-page-turn.lua`). Page turns (`onGotoViewRel` in ReaderRolling and ReaderPaging) refresh with "fast" instead of "partial". Every other refresh is unchanged, and the full flash every `full_refresh_count` pages still happens.
+- `patches/2-fast-page-turn.lua` (pack copy `patch-fast-page-turn.lua`). Page turns (`onGotoViewRel` in ReaderRolling and ReaderPaging) refresh with "fast" instead of "partial". Every other refresh is unchanged, and the full flash every `full_refresh_count` pages still happens.
 - On this Mk6 Kobo, "partial" is AUTO (waveform 257) and "fast" is DU (waveform 1) with `EPDC_FLAG_FORCE_MONOCHROME`. The Aura ONE is not flagged REAGL. DU drops text anti-aliasing on the panel, so letters can look harder and grey text darker until the next full flash.
 - Panel time per page turn, measured with the probe, 5 turns each: AUTO 617 to 623 ms, DU 370 to 378 ms. About 250 ms faster, or 40 %. The render before it is about 0.38 s and doesn't change.
 - Toggle (2026-11-15): Settings > Screen > E-ink settings > Fast page turns. It is on by default, saved as `fast_page_turn`, and takes effect at once. The patch adds the item inside `MenuSorter.mergeAndSort`, because the menu tables are rebuilt with dofile on every menu setup and the sorter consumes `menu_items`, so a hook after `setUpdateItemTable` finds nothing.
@@ -60,7 +60,7 @@ Seconds from `showReader`: "Opening file" popup painted 0.05 to 0.07, `openDocum
 - Panel time per waveform, full-screen partial update: AUTO 620, GL16 620, GC16 530, GC4 420, DU 370, A2 365 ms.
 - GC4 is broken on this panel: it left old book text inside the menu and faded nearby text (owner's photo, 2026-11-15). Never use it here. GC16 flashes the changed area; DU loses greys. So menus stay on AUTO.
 - Kept:
-  - `patches/2-menu-prebuild.lua` (pack copy `kobo-patch-menu-prebuild.lua`) builds the reader menu table 1 s after a book opens. First menu tap: 0.78 to 0.13 s of Lua time.
+  - `patches/2-menu-prebuild.lua` (pack copy `patch-menu-prebuild.lua`) builds the reader menu table 1 s after a book opens. First menu tap: 0.78 to 0.13 s of Lua time.
   - `show_bottom_menu = false`: tapping the top opens only the top menu; a bottom tap still opens the settings panel. Saves 40 to 140 ms per open.
 - Menus feel slower than page turns because they refresh with AUTO (about 0.6 s, fading through grey) while page turns use DU (0.37 s, snaps to black); Lua is 0.1 to 0.15 s for both. The owner is fine with menus as they are (2026-11-15): don't propose DU menus again.
 - The panel's 620 ms is now most of every menu tap. The Shelf build was cut from 0.56 to 0.11 s (cover cache, see `shelf/shelf.md`).

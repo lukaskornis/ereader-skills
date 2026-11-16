@@ -1,14 +1,19 @@
 -- Dev hook behind `ink eval`, `ink reload`, `ink time` and `ink restart`. Event-driven, so it costs
 -- nothing at idle. Installed as patches/2-ink-eval.lua; delete it to remove the hook.
 -- 1. eval: runs /tmp/ink-eval.lua inside the running KOReader when ink writes a magic EV_MSC "INK"
---    event to the buttons node.
+--    event to /tmp/ink-kick. That is a FIFO this hook opens as an extra input device, because real
+--    nodes drop event types they don't declare (the Kindle touch panel has no EV_MSC).
 -- 2. idle report: an "INI" event arms it (and it starts armed at boot). Once something has been painted
 --    and the UI is idle (nothing dirty, no task due within HORIZON), it waits for the panel to finish and
 --    writes "<painted uptime> <panel done uptime>" to /tmp/ink-idle, so tests stop the moment the screen
 --    is done instead of watching the framebuffer for a fixed settle time.
+local ffi = require("ffi")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
+local C = ffi.C
+require("ffi/posix_h")
+pcall(ffi.cdef, "int mkfifo(const char *path, unsigned int mode);")
 
 local MSC_RAW, EVAL_MAGIC, IDLE_MAGIC = 3, 0x494E4B, 0x494E49 -- "INK", "INI"
 local SCRIPT, OUT = "/tmp/ink-eval.lua", "/tmp/ink-eval.out"
@@ -53,6 +58,15 @@ local function arm()
 end
 
 local input = Device.input
+
+-- Opened read-write so the hook holds a writer too: the FIFO never hits EOF, and an `ink` write never blocks while KOReader runs.
+local KICK = "/tmp/ink-kick"
+os.remove(KICK)
+if C.mkfifo(KICK, 384) ~= 0 then error("ink-eval: mkfifo " .. KICK .. " failed") end
+local kick_fd = C.open(KICK, bit.bor(C.O_RDWR, C.O_NONBLOCK, C.O_CLOEXEC))
+if kick_fd < 0 then error("ink-eval: open " .. KICK .. " failed") end
+input:fdopen(kick_fd, KICK, "ink-kick")
+
 local handleMiscEv = input.handleMiscEv
 input.handleMiscEv = function(this, ev)
     if ev.code == MSC_RAW and ev.value == EVAL_MAGIC then

@@ -1,13 +1,28 @@
--- ink speed patch: pin the CPU at full clock while KOReader runs (koreader.sh restores the old governor on exit).
+-- ink speed patch: pin the CPU at full clock while KOReader runs (the launcher restores the old governor on exit).
 -- Measured on the Aura ONE 2026-11-15: page turns ~0.25 s faster than interactive. See ereader-skills/speed-kobo.md.
--- Toggle: Settings > Device > Full CPU speed (setting cpu_performance, on by default). Off uses interactive, which saves battery.
+-- Toggle: Settings > Device > Full CPU speed (setting cpu_performance, on by default). Off uses the saving
+-- governor (interactive on Kobo, ondemand on Kindle), which saves battery. Without a writable governor, nothing.
 local MenuSorter = require("ui/menusorter")
 local _ = require("gettext")
 
+local CPUFREQ = "/sys/devices/system/cpu/cpu0/cpufreq/"
+
+local function readFile(path)
+    local f = io.open(path)
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+local available = readFile(CPUFREQ .. "scaling_available_governors") or ""
+if not available:find("performance", 1, true) then return end
+local saving_governor = available:find("interactive", 1, true) and "interactive" or "ondemand"
+
 local function applyGovernor()
-    local f = io.open("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "w")
+    local f = io.open(CPUFREQ .. "scaling_governor", "w")
     if not f then return end
-    f:write(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or "interactive")
+    f:write(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or saving_governor)
     f:close()
 end
 applyGovernor()

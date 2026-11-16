@@ -14,7 +14,7 @@ Applies to the Kindle and the Kobo. Verified on KOReader v2026.07.1.
 
 ## Adding a menu item
 - Menu tables are rebuilt with `dofile` on every menu setup, and `MenuSorter:mergeAndSort` consumes `menu_items`. A hook after `setUpdateItemTable` finds nothing.
-- Hook `MenuSorter.mergeAndSort` instead. Before you call the original, insert into `items.<id>.sub_item_table`. Example: `kobo-patch-fast-page-turn.lua`, which adds an item to `screen_eink_opt`.
+- Hook `MenuSorter.mergeAndSort` instead. Before you call the original, insert into `items.<id>.sub_item_table`. Example: `patch-fast-page-turn.lua`, which adds an item to `screen_eink_opt`.
 - `G_reader_settings` is nil at stage 1; a patch that reads settings must be stage 2 (2026-11-15).
 - For a checkbox setting with default on, use `G_reader_settings:nilOrTrue(key)` and `flipNilOrTrue(key)`; read it with `isFalse(key)` at the point of use, so the toggle works without a restart.
 

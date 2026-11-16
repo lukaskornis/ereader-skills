@@ -75,7 +75,7 @@ PLATFORMS = {
                   "{ [ -f /tmp/ink-koenv ] && export $(cat /tmp/ink-koenv); setsid sh ./koreader.sh; }",
         # koreader.sh re-execs itself from /tmp; with Nickel gone its exit tail reboots, so it dies first.
         "loop": "[/]tmp/koreader.sh",
-        # gpio-keys node: KOReader reads it, and its EV_MSC carries the `ink eval` kick.
+        # gpio-keys node: KOReader reads it, and its EV_MSC carries typewriter keys.
         "buttons": "/dev/input/event0",
         "env": "DBUS_SESSION_BUS_ADDRESS|NICKEL_HOME|WIFI_MODULE|LANG|INTERFACE|PRODUCT|PLATFORM|KO_DONT_GRAB_INPUT",
     },
@@ -310,15 +310,18 @@ def cmd_gesture(dev, gesture, args):
 
 
 IDLE_OUT = "/tmp/ink-idle"
+# The hook's FIFO input device; with no KOReader reading it a write would block, so writes check first.
+KICK_FIFO = "/tmp/ink-kick"
+KICK_READY = f"[ -p {KICK_FIFO} ] && [ -n \"$(pgrep -f '[r]eader.lua')\" ]"
 # EV_MSC/MSC_RAW "INI" arms the idle report in patches/2-ink-eval.lua; same layout as EVAL_KICK below.
 IDLE_KICK = "printf '\\0\\0\\0\\0\\0\\0\\0\\0\\4\\0\\3\\0INI\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0'"
 UP_SH = "up() { cut -d' ' -f1 /proc/uptime; }; "
 
 
 def idle_arm_sh(dev):
-    # Sets ok=1 once KOReader has armed the idle report; stays empty without the hook (Kindle, old patch).
+    # Sets ok=1 once KOReader has armed the idle report; stays empty without the hook.
     return (f"rm -f {IDLE_OUT} {IDLE_OUT}.armed {IDLE_OUT}.painted; ok=; "
-            f"[ -n \"$(pgrep -f '[r]eader.lua')\" ] && {IDLE_KICK} > {dev.paths['buttons']} && "
+            f"{KICK_READY} && {IDLE_KICK} > {KICK_FIFO} && "
             f"{{ i=0; while [ ! -e {IDLE_OUT}.armed ] && [ $i -lt 50 ]; do usleep 10000; i=$((i+1)); done; "
             f"[ -e {IDLE_OUT}.armed ] && ok=1; }}; ")
 
@@ -343,7 +346,7 @@ def cmd_time(dev, args):
     # With the KOReader hook, "settled" is the last paint before the UI went idle. Without it, the
     # framebuffer must stay unchanged for S s (book opens hold a popup, so they need 2). Stops after 20 s.
     probe = (f"cd {dev.paths['koreader']}; {dev.fb_env()}{UP_SH}"
-             + (idle_arm_sh(dev) if dev.paths.get("buttons") else "ok=; ")
+             + idle_arm_sh(dev)
              + "if [ -n \"$ok\" ]; then t0=$(up); " + tap + idle_wait_sh() + "; else "
              f"h() {{ {FB_HASH}; }}; "
              "last=$(h); t0=$(up); " + tap +
@@ -368,9 +371,6 @@ EVAL_KICK = "printf '\\0\\0\\0\\0\\0\\0\\0\\0\\4\\0\\3\\0KNI\\0\\0\\0\\0\\0\\0\\
 
 def eval_lua(dev, code, settle=None):
     """Runs code inside KOReader via patches/2-ink-eval.lua; with settle, also waits for the screen."""
-    buttons = dev.paths.get("buttons")
-    if not buttons:
-        die(f"eval is not set up for {dev.platform} yet")
     wait = ("i=0; while [ ! -e {out} ] && [ $i -lt 500 ]; do usleep 20000; i=$((i+1)); done; "
             "cat {out} 2>/dev/null || echo 'error: no answer; is patches/2-ink-eval.lua installed?'").format(out=EVAL_OUT)
     pre = ""
@@ -378,7 +378,9 @@ def eval_lua(dev, code, settle=None):
         # The idle report if the hook arms; else the framebuffer settle.
         pre = UP_SH + idle_arm_sh(dev) + f"{dev.fb_env()}h() {{ {FB_HASH}; }}; last=$(h); t0=$(up); "
         wait += f"; if [ -n \"$ok\" ]; then {idle_wait_sh()}; else {settle_sh(settle)}; fi"
-    cmd = f"{pre}rm -f {EVAL_OUT}; cat > {EVAL_SCRIPT} && {EVAL_KICK} > {buttons} && {wait}"
+    cmd = (f"{pre}rm -f {EVAL_OUT}; cat > {EVAL_SCRIPT} && "
+           f"{{ {KICK_READY} || {{ echo 'error: KOReader is not running, or patches/2-ink-eval.lua is missing'; exit; }}; }} && "
+           f"{EVAL_KICK} > {KICK_FIFO} && {wait}")
     r = dev.run(cmd, stdin=code.encode(), binary=True, check=False)
     return r.stdout.decode().strip()
 

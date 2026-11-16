@@ -1,9 +1,13 @@
--- Page turns refresh with the "fast" waveform (DU on Kobo Mk6) instead of "partial" (AUTO).
+-- Page turns refresh with the "fast" waveform (DU on Kobo Mk6 and Kindle) instead of "partial" (AUTO).
 -- The full_refresh_count flash still happens: the promotion turn is passed through as "partial".
 -- Fast swipes are coalesced: a turn within TURN_WINDOW of the last refreshed one only redraws the
 -- framebuffer, and one refresh at the end of the window shows the latest page. Without it the panel
 -- queues every update and the last page lands ~1 s after a burst of 10 swipes.
 -- Toggle: Settings > Screen > E-ink settings > Fast page turns (setting fast_page_turn, on by default).
+-- Only on e-ink screens.
+local Device = require("device")
+if not Device:hasEinkScreen() then return end
+
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 local ReaderRolling = require("apps/reader/modules/readerrolling")
