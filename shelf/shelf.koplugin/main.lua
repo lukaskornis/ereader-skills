@@ -5,6 +5,7 @@ and whenever a book is closed. The folder icon reveals the normal file browser.
 
 local Device = require("device")
 local Dispatcher = require("dispatcher")
+local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
@@ -12,6 +13,7 @@ local _ = require("gettext")
 
 local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
 package.path = plugin_dir .. "/?.lua;" .. package.path
+local Covers = require("covers")
 local Library = require("library")
 local Power = require("power")
 local Profile = require("profile")
@@ -113,7 +115,10 @@ end
 
 function Shelf:extractMissing()
     local pending = self.library.pending_extraction
-    if not pending or #pending == 0 then return end
+    if not pending or #pending == 0 then
+        self:fetchCovers()
+        return
+    end
     logger.info("shelf: extracting metadata for", #pending, "books")
     self.library.bim:extractInBackground(pending)
     self.library.pending_extraction = nil
@@ -129,6 +134,37 @@ function Shelf:checkExtraction()
         self.widget:reload()
         UIManager:setDirty(self.widget, "ui")
     end
+    self:fetchCovers()
+end
+
+-- Online covers only while connected; without a network the books keep their own covers.
+function Shelf:fetchCovers()
+    local pending = self.library.pending_covers
+    if not Covers.busy() then
+        if not pending or #pending == 0 or not NetworkMgr:isConnected() then return end
+        logger.info("shelf: looking up online covers for", #pending, "books")
+        if not Covers.fetchInBackground(pending, self.library.cover_specs) then return end
+        self.library.pending_covers = nil
+    end
+    UIManager:unschedule(self.checkCovers)
+    UIManager:scheduleIn(EXTRACTION_CHECK_SECONDS, self.checkCovers, self)
+end
+
+function Shelf:checkCovers()
+    local found = Covers.collectFinished()
+    if not found then
+        UIManager:scheduleIn(EXTRACTION_CHECK_SECONDS, self.checkCovers, self)
+        return
+    end
+    logger.info("shelf: online covers found for", #found, "books")
+    if not self.widget or #found == 0 then return end
+    self.widget:forgetCovers(found)
+    self.widget:reload()
+    UIManager:setDirty(self.widget, "ui")
+end
+
+function Shelf:onNetworkConnected()
+    if self.library then self:fetchCovers() end
 end
 
 function Shelf:onResume()
@@ -138,6 +174,7 @@ end
 -- The file manager closes when a book opens; take the shelf with it in the same tick.
 function Shelf:onCloseWidget()
     UIManager:unschedule(self.checkExtraction)
+    UIManager:unschedule(self.checkCovers)
     if self.widget then
         UIManager:close(self.widget)
     end

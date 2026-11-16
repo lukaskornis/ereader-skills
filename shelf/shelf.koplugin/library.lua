@@ -6,6 +6,7 @@ that plugin is disabled, then from the book's .sdr sidecar, then from the file n
 --]]--
 
 local BookList = require("ui/widget/booklist")
+local Covers = require("covers")
 local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -30,6 +31,9 @@ local STATS_CAPPED_TOTALS = [[
         SELECT min(sum(duration), %d) AS durations FROM page_stat WHERE id_book = %d GROUP BY page
     );
 ]]
+
+-- Placeholder titles some converters write; the file name says more.
+local PLACEHOLDER_TITLES = { cover = true, default = true, untitled = true, unknown = true }
 
 local Library = {}
 
@@ -119,7 +123,7 @@ function Library:readMeta(path, info)
         end
     end
     local guessed_title, guessed_author = guessFromFileName(path)
-    if not title or title == "" then
+    if not title or title == "" or PLACEHOLDER_TITLES[util.trim(title):lower()] then
         title = guessed_title
         authors = authors or guessed_author
     end
@@ -134,6 +138,12 @@ function Library:needsExtraction(info)
         or (info.has_cover and self.bim.isCachedCoverInvalid(info, self.cover_specs))
 end
 
+local function isbnOf(path)
+    if not DocSettings:hasSidecarFile(path) then return nil end
+    local props = DocSettings:open(path):readSetting("doc_props")
+    return props and Covers.isbn(props.identifiers)
+end
+
 --- Returns a list of book entries, each { path, title, author, mtime, read_time }.
 function Library:collect(root)
     local paths = {}
@@ -144,7 +154,7 @@ function Library:collect(root)
         read_times[item.file] = item.time
     end
 
-    local books, to_extract = {}, {}
+    local books, to_extract, to_fetch = {}, {}, {}
     for _, path in ipairs(paths) do
         local info = self.bim and self.bim:getBookInfo(path, false)
         local title, author = self:readMeta(path, info)
@@ -155,11 +165,15 @@ function Library:collect(root)
             mtime = lfs.attributes(path, "modification") or 0,
             read_time = read_times[path],
         })
+        -- Online lookups wait for extraction: they need its title and author.
         if self:needsExtraction(info) then
             table.insert(to_extract, { filepath = path, cover_specs = self.cover_specs })
+        elseif Covers.wanted(path) then
+            table.insert(to_fetch, { path = path, title = title, author = author, isbn = isbnOf(path) })
         end
     end
     self.pending_extraction = to_extract
+    self.pending_covers = to_fetch
     return books
 end
 
@@ -210,7 +224,10 @@ function Library.timeLeft(path, percent)
     return (1 - percent) * pages * read_time / read_pages
 end
 
+--- The online cover when one was saved, else the book's own.
 function Library:cover(path)
+    local online = Covers.load(path)
+    if online then return online end
     if not self.bim then return nil end
     local info = self.bim:getBookInfo(path, true)
     if info and info.has_cover and not info.ignore_cover then

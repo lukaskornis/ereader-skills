@@ -34,3 +34,4 @@
 - 2026-11-16 · Speed patches and the ink eval hook run on Kindle too: generic names, governor and e-ink guards, eval kick over a FIFO instead of the Kobo button node · ~30 min
 - 2026-11-16 · ink install: Shelf plugin and speed patches onto Kobo or Kindle in one command, md5-checked so a rerun changes nothing · ~15 min
 - 2026-11-16 · Shelf and patches verified on the Kindle; page turns Fast / Quality toggle in the reader menu and gestures, Quality by default on Kindle; kindle.md · ~45 min
+- 2026-11-16 · Shelf covers from Open Library while online, scaled and cached per book, local covers as fallback; verified on the Kobo, Kindle offline · ~35 min

@@ -486,6 +486,21 @@ function ShelfWidget:sourceCover(path)
     return bb
 end
 
+--- Drops the cached covers of these books, so the next paint loads their new ones.
+function ShelfWidget:forgetCovers(paths)
+    for _, path in ipairs(paths) do
+        if self.covers[path] then self.covers[path]:free() end
+        self.covers[path] = nil
+        local prefix = path .. "|"
+        for key, entry in pairs(scaled_covers) do
+            if key:sub(1, #prefix) == prefix then
+                entry.bb:free()
+                scaled_covers[key] = nil
+            end
+        end
+    end
+end
+
 function ShelfWidget:scaledCover(path, w, h)
     local key = path .. "|" .. w .. "|" .. h
     local entry = scaled_covers[key]
