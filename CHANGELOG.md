@@ -30,3 +30,4 @@
 - 2026-11-16 · Shelf popups refresh only the header and popup area; e-ink flash settings checked; light sensor thresholds set from measured values · ~30 min
 - 2026-11-16 · koreader-redraw.md: cheat-sheet of how KOReader repaints and refreshes, so sessions stop re-reading uimanager · ~10 min
 - 2026-11-16 · Repo ready for GitHub: README walkthrough, fetch script with checked hashes, KindleBreak steps, Mac installer, skill in the repo, personal data scrubbed, AGPL licence · ~25 min
+- 2026-11-16 · Shelf device profile: home, Send folder, sensor, governor and bookdrop UA per Kobo or Kindle, Kobo unchanged · ~15 min

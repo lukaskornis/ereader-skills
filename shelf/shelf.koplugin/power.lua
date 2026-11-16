@@ -1,9 +1,9 @@
 --[[--
 Power save and automatic front light. Module state, so it keeps running while a book is open.
 
-Power save turns Wi-Fi and the light off and drops the CPU governor to interactive;
+Power save turns Wi-Fi and the light off and drops the CPU governor (interactive on Kobo, ondemand on Kindle);
 turning it off restores what was on before. Auto light is Off, Schedule (on between two times)
-or Sensor (on when the room is dark, read from the Kobo's ambient light sensor once a minute).
+or Sensor (on when the room is dark, read from the ambient light sensor once a minute, where there is one).
 Auto light acts only when its wish changes, so a manual change sticks until the next switch-over.
 Every state change broadcasts ShelfPowerChanged.
 --]]--
@@ -12,10 +12,9 @@ local Device = require("device")
 local Event = require("ui/event")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local Profile = require("profile")
 local logger = require("logger")
 
-local GOVERNOR_FILE = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
-local SENSOR_FILE = "/sys/devices/virtual/input/input3/als_vis_data"
 local TICK_SECONDS = 60
 -- Sensor readings: about 300 covered, about 950 in room light. Two thresholds so dusk doesn't flicker the light.
 local DARK_BELOW = 400
@@ -37,7 +36,8 @@ local function broadcast()
 end
 
 local function writeGovernor(name)
-    local f = io.open(GOVERNOR_FILE, "w")
+    if not Profile.governor_file then return end
+    local f = io.open(Profile.governor_file, "w")
     if not f then
         logger.warn("shelf: cannot write governor", name)
         return
@@ -47,14 +47,12 @@ local function writeGovernor(name)
 end
 
 function Power.hasSensor()
-    local f = io.open(SENSOR_FILE, "r")
-    if not f then return false end
-    f:close()
-    return true
+    return Profile.sensor_file ~= nil
 end
 
 function Power.sensorValue()
-    local f = io.open(SENSOR_FILE, "r")
+    if not Profile.sensor_file then return nil end
+    local f = io.open(Profile.sensor_file, "r")
     if not f then return nil end
     local value = f:read("*number")
     f:close()
@@ -129,7 +127,7 @@ function Power.start()
     if Power.started then return end
     Power.started = true
     -- The cpu-performance patch sets the governor at startup; power save outranks it.
-    if Power.saving() then writeGovernor("interactive") end
+    if Power.saving() then writeGovernor(Profile.saving_governor) end
     Power.tick()
 end
 
@@ -164,12 +162,12 @@ function Power.setSaving(on)
         UIManager:unschedule(Power.tick)
         if Device:hasFrontlight() then pd:turnOffFrontlight() end
         if NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOff(nil, true) end
-        writeGovernor("interactive")
+        writeGovernor(Profile.saving_governor)
     else
         local restore = G_reader_settings:readSetting("shelf_power_restore") or {}
         G_reader_settings:makeFalse("shelf_power_save")
         G_reader_settings:delSetting("shelf_power_restore")
-        writeGovernor(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or "interactive")
+        writeGovernor(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or Profile.saving_governor)
         if restore.light then powerd():turnOnFrontlight() end
         if restore.wifi and not NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOn(nil, false, true) end
         Power.wants_light = nil

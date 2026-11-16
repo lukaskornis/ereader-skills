@@ -42,6 +42,7 @@ local Bookdrop = require("bookdrop")
 local Clock = require("clock")
 local Library = require("library")
 local Power = require("power")
+local Profile = require("profile")
 local logger = require("logger")
 local Screen = Device.screen
 
@@ -53,7 +54,6 @@ local SERIF = "NotoSerif-Regular.ttf"
 local SERIF_BOLD = "NotoSerif-Bold.ttf"
 local SEND_POLL_SECONDS = 5
 local SEND_RATE_LIMIT_SECONDS = 60
-local SEND_DIR = "/mnt/onboard/Books"
 local STRETCH_LIMIT_PERCENT = 10
 local MAX_SCALED_COVERS = 64
 -- Same edge strip as KOReader's DSWIPE_ZONE_LEFT_EDGE / RIGHT_EDGE.
@@ -1203,7 +1203,7 @@ end
 function ShelfWidget:receive(name)
     self:setSendStatus("Downloading…", "book-download")
     UIManager:forceRePaint()
-    local path, size = Bookdrop.download(self.send.key, name, SEND_DIR)
+    local path, size = Bookdrop.download(self.send.key, name, Profile.send_dir)
     if not path then
         logger.warn("shelf: bookdrop download failed", name, size)
         self.send.status = nil

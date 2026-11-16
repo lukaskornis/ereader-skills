@@ -5,6 +5,7 @@ poll it for uploaded files, download them. Calls block; timeouts are short.
 
 local http = require("socket.http")
 local lfs = require("libs/libkoreader-lfs")
+local Profile = require("profile")
 local logger = require("logger")
 local ltn12 = require("ltn12")
 local rapidjson = require("rapidjson")
@@ -12,9 +13,8 @@ local socket = require("socket")
 local socketutil = require("socketutil")
 
 local BASE = "https://bookdrop.cc"
--- The server ties a key to the User-Agent that made it (status 404s on a mismatch),
--- and a Kobo UA makes it convert EPUBs to kepub.
-local USER_AGENT = "Mozilla/5.0 (Linux; U; Android 2.0; en-us;) AppleWebKit/538.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/538.1 (Kobo Touch 0373/4.38.21908)"
+-- The server ties a key to the User-Agent that made it (status 404s on a mismatch).
+local USER_AGENT = Profile.bookdrop_user_agent
 
 local Bookdrop = {
     host = "bookdrop.cc",

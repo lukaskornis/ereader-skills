@@ -14,6 +14,7 @@ local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
 package.path = plugin_dir .. "/?.lua;" .. package.path
 local Library = require("library")
 local Power = require("power")
+local Profile = require("profile")
 local ShelfWidget = require("shelfwidget")
 
 local EXTRACTION_CHECK_SECONDS = 2
@@ -87,7 +88,7 @@ function Shelf:onShowShelf()
         return true
     end
     if self.widget then return true end
-    local home = G_reader_settings:readSetting("home_dir") or Device.home_dir or "/mnt/onboard"
+    local home = G_reader_settings:readSetting("home_dir") or Profile.home_dir
     self.widget = ShelfWidget:new{
         ui = self.ui,
         library = self.library,
