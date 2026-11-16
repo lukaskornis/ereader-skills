@@ -42,6 +42,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ink hold X Y [MS=800]` | Long press |
 | `ink swipe X1 Y1 X2 Y2 [MS=120]` | Swipe; above ~200 ms it reads as a pan, so keep it fast |
 | `ink push FILE… [--to DIR]` | Copy into the documents folder |
+| `ink install [shelf\|patches\|all]` | Put the Shelf plugin (`plugins/shelf.koplugin`, replaced whole) and every `patch-X.lua` (as `patches/2-X.lua`, ink-eval included) on the device, then restart if KOReader runs. Compares md5s first: nothing changed means no copy and no restart (0.4 s). Default `all` |
 | `ink log [N]` | Tail of KOReader's crash.log, which is also its stdout log |
 | `ink restart` | Restart KOReader; returns once the first screen is painted and the panel done (3.4 s on the Kobo with the hook, 5.5 s without). The stock UI stays off (Kindle) |
 | `ink stop`, `ink start` | Stop or start KOReader on its own; dropbear keeps SSH up while it is stopped |
@@ -52,7 +53,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ink info` | Model, screen, battery, free memory, governor, whether KOReader is running |
 | `ink sh CMD` | Run a shell command on the device; piped stdin is passed on, so `< file` uploads work. Under an agent, text over 150 lines is cut and the whole saved to `/tmp/ink-sh-full.txt` (`INK_ALL=1` lifts it; pipes pass whole) |
 | `ink find` | Rescan the /24 subnet when the IP changed |
-| `ink eval CODE` | Run Lua inside the running KOReader and print the result; a bare expression prints its value; wrap a statement in `do ... end`; `-` reads stdin. 0.2 s. Needs `patches/2-ink-eval.lua` (Kobo, 2026-11-15) |
+| `ink eval CODE` | Run Lua inside the running KOReader and print the result; a bare expression prints its value; wrap a statement in `do ... end`; `-` reads stdin. 0.2 s. Needs `patches/2-ink-eval.lua` (`ink install patches`) |
 | `ink type` | Type on the reader with this keyboard; the typewriter page opens on the first key. Ctrl-C ends. See `typewriter/typewriter.md` |
 | `ink reload NAME [DIR]` | Push the local plugin folder DIR (optional), reload plugin NAME's Lua modules in place, reopen the file manager (or the book), return once painted. 2.0 s, against 7 s for push plus restart |
 
@@ -62,7 +63,7 @@ All calls share one SSH connection per device (kept 5 min), so a call costs one 
 ### Dev loop (autonomous)
 1. `ink awake on` at the start of a session. Set it `off` when done, because it drains the battery.
 2. Change the code on the Mac. Push it with `ink push file --to <koreader>/plugins/x.koplugin` or with `ink sh` plus stdin.
-3. Plugin change: `ink reload NAME DIR` (2 s, no restart). Patches, settings or a broken hook still need `ink restart` (3.4 s). Then `ink shot` and `Read` the PNG; it comes out 400 px on the long side, and the printed scale (4.68 on the Kobo) maps a point in it to full-res taps. A tap plus its result is one call: `ink time X Y --shot OUT`.
+3. Plugin change: `ink reload NAME DIR` (2 s, no restart). Patch change: `ink install patches` (copies and restarts). Settings or a broken hook still need `ink restart` (3.4 s). Then `ink shot` and `Read` the PNG; it comes out 400 px on the long side, and the printed scale (4.68 on the Kobo) maps a point in it to full-res taps. A tap plus its result is one call: `ink time X Y --shot OUT`.
 4. Drive it with `tap`, `swipe` and `hold`, and screenshot after each step. Use `ink time X Y` as the tap when the next step needs the screen settled: it returns once it is. Never add sleeps: `restart`, `start` and `set` already return with the screen painted.
 5. When something breaks, run `ink log 80`.
 6. Testing Wi-Fi off cuts ink's link: first `ink eval` a `UIManager:scheduleIn` that takes `Screen:shot("/tmp/x.png")` and later calls `NetworkMgr:toggleWifiOn()`, then tap; fetch the PNG once it is back (about 30 s).

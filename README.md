@@ -44,7 +44,7 @@ ink -d kindle shot
 ```bash
 ink -d kindle install
 ```
-Pushes the Shelf plugin and the patches that fit your reader, then restarts KOReader. Use `-d kobo` for a Kobo.
+Pushes the Shelf plugin and the speed patches, then restarts KOReader. Each patch checks the hardware and skips what your reader lacks. The `ink-eval` patch comes along too: it is what lets `ink eval` and `ink reload` work, and it costs nothing while idle. `install shelf` or `install patches` does one part; running it again changes nothing unless a file differs. Use `-d kobo` for a Kobo.
 
 ## Using it with Claude Code
 The skill `ereader` loads [_index.md](_index.md), which maps every doc and the dev loop. Ask things like "make the Shelf header bigger on the Kindle" and Claude edits the plugin, hot-reloads it with `ink reload` and checks the screenshot.

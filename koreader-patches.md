@@ -8,6 +8,7 @@ Applies to the Kindle and the Kobo. Verified on KOReader v2026.07.1.
 
 ## Patch files
 - They live in `<koreader>/patches/N-name.lua`, run in name order, and are logged as "Applying patch" in `ink log`.
+- The pack keeps them as `patch-name.lua`; `ink install patches` copies each to `patches/2-name.lua` and restarts.
 - The first digit picks the stage: 0 once after an update, 1 early (before the UI), 2 late (UIManager ready, before FileManager or ReaderUI opens), 8 before exit, 9 on exit. Any other digit never runs, with no error (2026-11-15).
 - Patch a module by requiring it and replacing a method on the class table. Instances inherit it through the metatable.
 - A patch error shows an "Error applying patch" box and the rest of that patch is skipped. Always check `ink log` after `ink restart`.

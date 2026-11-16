@@ -18,12 +18,15 @@ Usage: ink [-d DEVICE] <command> [args]
   sh CMD...                    run a shell command on the device; under an agent, output over 150 lines is cut (INK_ALL=1 lifts it)
   eval CODE | -                run Lua inside the running KOReader, print the result (needs the ink-eval patch)
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
+  install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
   type                         type on the reader with this keyboard (typewriter plugin); Ctrl-C ends
   find                         rescan the subnet for the device
 
 Devices live in ~/.config/ink/devices.json. SSH needs KOReader's SSH server
 (port 2222) running on the device, or any dropbear it left behind.
 """
+import hashlib
+import io
 import json
 import os
 import stat
@@ -31,6 +34,7 @@ import shlex
 import struct
 import subprocess
 import sys
+import tarfile
 import zlib
 from compression import zstd
 from concurrent.futures import ThreadPoolExecutor
@@ -463,6 +467,67 @@ def cmd_push(dev, args):
         print(f"sent {os.path.basename(path)}")
 
 
+# Paths relative to the KOReader folder, mapped to local files.
+def install_files(what):
+    files = {}
+    if what in ("shelf", "all"):
+        src = os.path.join(HERE, "shelf", "shelf.koplugin")
+        for root, dirs, names in os.walk(src):
+            for n in names:
+                if n == ".DS_Store":
+                    continue
+                local = os.path.join(root, n)
+                files["plugins/shelf.koplugin/" + os.path.relpath(local, src)] = local
+    if what in ("patches", "all"):
+        # The 2- prefix runs them after KOReader's UI is up; ink-eval is in too, ink needs it.
+        for n in sorted(os.listdir(HERE)):
+            if n.startswith("patch-") and n.endswith(".lua"):
+                files["patches/2-" + n[len("patch-"):]] = os.path.join(HERE, n)
+    return files
+
+
+def cmd_install(dev, args):
+    what = args[0] if args else "all"
+    if len(args) > 1 or what not in ("shelf", "patches", "all"):
+        die("install takes shelf, patches or all")
+    files = install_files(what)
+    wanted = {}
+    for rel, local in files.items():
+        with open(local, "rb") as f:
+            wanted[rel] = hashlib.md5(f.read()).hexdigest()
+    # Stale files in the old plugin folder count as a change, so the folder is listed whole.
+    listing = "find plugins/shelf.koplugin -type f 2>/dev/null; " if what != "patches" else ""
+    patches = [r for r in wanted if r.startswith("patches/")]
+    if patches:
+        listing += "ls " + " ".join(shlex.quote(r) for r in patches) + " 2>/dev/null; "
+    out = dev.run(f"cd {dev.paths['koreader']} && {{ {listing}}} | "
+                  "while read f; do md5sum \"$f\"; done", check=False).stdout
+    have = {}
+    for line in out.splitlines():
+        digest, _, rel = line.partition("  ")
+        if rel and not rel.endswith(".DS_Store"):
+            have[rel] = digest
+    if have == wanted:
+        print(f"{what} up to date")
+        return
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for rel, local in files.items():
+            tar.add(local, arcname=rel)
+    clear = "rm -rf plugins/shelf.koplugin && " if what != "patches" else ""
+    dev.run(f"cd {dev.paths['koreader']} && {clear}mkdir -p patches plugins && tar xf -",
+            stdin=buf.getvalue(), binary=True)
+    changed = sorted(r for r in wanted if have.get(r) != wanted[r]) + sorted(r for r in have if r not in wanted)
+    print(f"installed {what}: {len(changed)} file(s) changed")
+    if not koreader_running(dev):
+        print("KOReader is not running; it picks the change up on next start")
+        return
+    require_launch(dev)
+    stop_koreader(dev)
+    start_koreader(dev)
+    print("ok restart")
+
+
 def cmd_log(dev, args):
     lines = int(args[0]) if args else 40
     print(dev.run(f"tail -n {lines} {dev.paths['koreader']}/crash.log").stdout, end="")
@@ -641,6 +706,7 @@ def main():
         "hold": lambda d, a: cmd_gesture(d, "hold", a),
         "swipe": lambda d, a: cmd_gesture(d, "swipe", a),
         "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "type": cmd_type,
+        "install": cmd_install,
     }
     if command not in handlers:
         die(f"unknown command {command}; run `ink help`")
