@@ -23,7 +23,9 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconWidget = require("ui/widget/iconwidget")
 local ImageWidget = require("ui/widget/imagewidget")
+local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local InputDialog = require("ui/widget/inputdialog")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local NetworkMgr = require("ui/network/manager")
@@ -1008,6 +1010,7 @@ function ShelfWidget:showBookMenu(book)
             } },
             { reset },
             { info },
+            { { text = "Send to…", callback = function() UIManager:close(dialog) self:askSendTo(book) end } },
             { {
                 text = "Delete",
                 callback = function()
@@ -1021,6 +1024,61 @@ function ShelfWidget:showBookMenu(book)
         },
     }
     UIManager:show(dialog)
+end
+
+-- The other reader shows the code in its own Send screen; any Wi-Fi works, bookdrop.cc relays.
+function ShelfWidget:askSendTo(book)
+    local input
+    input = InputDialog:new{
+        title = "Code on the other reader",
+        input_hint = "ABCD",
+        buttons = { {
+            { text = "Cancel", id = "close", callback = function() UIManager:close(input) end },
+            {
+                text = "Send",
+                is_enter_default = true,
+                callback = function()
+                    local key = input:getInputText():gsub("%s", ""):upper()
+                    if not key:match("^%w%w%w%w$") then
+                        UIManager:show(InfoMessage:new{ text = "The code has 4 letters.", timeout = 2 })
+                        return
+                    end
+                    UIManager:close(input)
+                    NetworkMgr:runWhenConnected(function() self:sendTo(book, key) end)
+                end,
+            },
+        } },
+    }
+    UIManager:show(input)
+    input:onShowKeyboard()
+end
+
+-- The upload blocks, so each progress step is painted before the next chunk goes out.
+function ShelfWidget:sendTo(book, key)
+    local message
+    local function show(text, timeout)
+        if message then UIManager:close(message) end
+        message = InfoMessage:new{ text = text, timeout = timeout }
+        UIManager:show(message)
+        UIManager:forceRePaint()
+    end
+    local shown_tenth = -1
+    show("Sending…")
+    local ok, err = Bookdrop.upload(key, book.path, function(sent, total)
+        local tenth = math.floor(sent * 10 / total)
+        if tenth == shown_tenth or tenth >= 10 then return end
+        shown_tenth = tenth
+        show(string.format("Sending… %d%%", tenth * 10))
+    end)
+    if ok then
+        show("Sent to " .. key, 3)
+        return
+    end
+    logger.warn("shelf: bookdrop upload failed", err)
+    local reason = err == "too big" and "Too big, 50 MB at most."
+        or (err == 404 or err == 400) and "Code not found. Check the other reader."
+        or "Send failed. Check Wi-Fi."
+    show(reason, 4)
 end
 
 function ShelfWidget:onSwipe(_, ges)

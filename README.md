@@ -7,7 +7,7 @@ Verified on a Kindle Basic 7th gen (KT2, firmware 5.12.2.1.1) and a Kobo Aura ON
 ## What you get
 - **Shelf**: a home screen of covers, tiles or names, sorted by recent or newest, with Wi-Fi, front light and battery popups, auto light by schedule or light sensor, power save, and edge swipes for brightness and warmth. Light controls hide on readers without a front light.
 - **Speed**: full CPU clock while reading, faster page turns, the stock UI stopped while KOReader runs.
-- **Send**: drop a book in a folder on the Mac (Kindle) or send it from your phone through the bookdrop server.
+- **Send**: drop a book in a folder on the Mac (Kindle) or send it from your phone through the bookdrop server; long-press a book and pick "Send to…" to send it to another reader.
 - **ink**: a CLI to drive the reader over Wi-Fi (`ink shot`, `ink tap`, `ink reload shelf`). Claude Code uses it through the bundled skill.
 
 ## Needs

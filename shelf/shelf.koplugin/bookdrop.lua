@@ -1,6 +1,6 @@
 --[[--
 Client for bookdrop.cc (book-drop, a send2ereader fork): get a 4-letter key,
-poll it for uploaded files, download them. Calls block; timeouts are short.
+poll it for uploaded files, download them, upload to another reader's key. Calls block.
 --]]--
 
 local http = require("socket.http")
@@ -95,7 +95,8 @@ function Bookdrop.download(key, name, dir)
     return path, lfs.attributes(path, "size")
 end
 
-local UPLOAD_MAX = 100 * 1024 * 1024
+-- The server rejects anything larger.
+local UPLOAD_MAX = 50 * 1024 * 1024
 local CHUNK = 64 * 1024
 
 -- Uploads the file at path to the reader showing key. on_progress(sent, total) is called after each
