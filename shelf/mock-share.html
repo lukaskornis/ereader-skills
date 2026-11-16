@@ -1,0 +1,66 @@
+<!doctype html><meta charset="utf-8"><style>
+body{margin:0;width:1250px;background:#fff;font-family:Georgia,serif;color:#111}
+.wrap{display:flex;flex-wrap:wrap;gap:22px;padding:14px;width:1230px;zoom:.8}
+.col{display:flex;flex-direction:column;align-items:center;gap:6px}
+.lab{font:600 15px sans-serif}.sub{font:12px sans-serif;color:#666;max-width:375px;text-align:center}
+.pick{color:#0a0;font-weight:700}
+.dev{width:375px;height:500px;background:#fff;border:8px solid #2b2b2b;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.top{height:39px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1.5px solid #111;font-size:19px}
+.body{flex:1;display:flex;flex-direction:column;align-items:center;padding:14px 16px 0;text-align:center}
+.bk{display:flex;gap:10px;align-items:center;width:320px;text-align:left}
+.bk .cv{width:34px;aspect-ratio:2/3;background:#777}.bk .t1{font-size:16px}.bk .a{font-size:12px;color:#444}
+.hint{font-size:13px;color:#444;margin:12px 0 8px}
+.code{display:flex;gap:8px}.code b{width:50px;height:62px;border:2px solid #111;display:flex;align-items:center;justify-content:center;font:600 38px Georgia}
+.code b.cur{border-width:3.5px}
+.keys{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;width:330px;margin-top:14px}
+.keys span{border:1.5px solid #111;height:34px;display:flex;align-items:center;justify-content:center;font-size:18px}
+.keys .w{grid-column:span 2;font-size:14px}.keys .inv{background:#111;color:#fff}
+.st{margin-top:22px;font-size:15px}
+.pb{width:300px;height:14px;border:1.5px solid #111;margin-top:12px}.pb i{display:block;height:100%;width:42%;background:#111}
+.btn{border:1.5px solid #111;padding:6px 16px;font-size:16px;margin-top:18px}.btn.inv{background:#111;color:#fff}
+.dlg{margin:40px auto;width:300px;border:2px solid #111;font-size:16px}
+.dlg div{padding:9px;border-top:1px solid #bbb;text-align:center}.dlg .h{border:0;font-weight:600}
+.dlg .new{background:#eee}
+.kb{position:absolute;bottom:0;left:0;right:0;height:170px;background:#ddd;font:12px sans-serif;display:flex;align-items:center;justify-content:center;color:#555}
+.inp{border:1.5px solid #111;margin:20px;padding:8px;font-size:18px}
+</style><div class="wrap">
+<div class="col"><div class="lab">1 Book menu</div><div class="dev"><div class="top">Library</div>
+<div class="dlg"><div class="h">Coraline</div><div>Open</div><div>Mark as read</div><div class="new">Share</div><div>Reset progress</div><div>Book info</div><div>Delete</div></div></div>
+<div class="sub">Share sits under Mark as read.</div></div>
+
+<div class="col"><div class="lab">2 Type the code <span class="pick">(my pick)</span></div><div class="dev"><div class="top">Share<span>✕</span></div><div class="body">
+<div class="bk"><div class="cv"></div><div><div class="t1">Coraline</div><div class="a">Neil Gaiman · 1.2 MB</div></div></div>
+<div class="hint">Type the code shown on the other reader</div>
+<div class="code"><b>K</b><b>7</b><b class="cur"></b><b></b></div>
+<div class="keys">
+<span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>
+<span>A</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>J</span>
+<span>K</span><span>L</span><span>M</span><span>N</span><span>P</span><span>R</span><span>S</span><span>T</span>
+<span>U</span><span>V</span><span>W</span><span>X</span><span>Y</span><span>Z</span><span class="w">⌫</span>
+</div><div class="sub" style="margin-top:8px">Sends by itself on the 4th letter</div></div></div>
+<div class="sub">Own keypad: only the 30 letters a code can have, big keys, no shift. Body mode like Send.</div></div>
+
+<div class="col"><div class="lab">3 Sending</div><div class="dev"><div class="top">Share<span>✕</span></div><div class="body">
+<div class="bk"><div class="cv"></div><div><div class="t1">Coraline</div><div class="a">Neil Gaiman · 1.2 MB</div></div></div>
+<div class="hint">To</div><div class="code"><b>K</b><b>7</b><b>Q</b><b>M</b></div>
+<div class="st">Sending… 0.5 of 1.2 MB</div><div class="pb"><i></i></div></div></div>
+<div class="sub">Bar updates every ~10%, partial refresh only.</div></div>
+
+<div class="col"><div class="lab">4a Sent</div><div class="dev"><div class="top">Share<span>✕</span></div><div class="body">
+<div class="bk"><div class="cv"></div><div><div class="t1">Coraline</div><div class="a">Neil Gaiman · 1.2 MB</div></div></div>
+<div class="hint">To</div><div class="code"><b>K</b><b>7</b><b>Q</b><b>M</b></div>
+<div class="st">✓ Sent. It appears on the other reader in a few seconds.</div>
+<div class="btn inv">Done</div></div></div>
+<div class="sub">Done or ✕ returns to the library.</div></div>
+
+<div class="col"><div class="lab">4b Failed</div><div class="dev"><div class="top">Share<span>✕</span></div><div class="body">
+<div class="bk"><div class="cv"></div><div><div class="t1">Coraline</div><div class="a">Neil Gaiman · 1.2 MB</div></div></div>
+<div class="hint">To</div><div class="code"><b>K</b><b>7</b><b>Q</b><b>M</b></div>
+<div class="st">✕ No reader with that code. Check it and try again.</div>
+<div class="btn">Change code</div></div></div>
+<div class="sub">Plain reasons: wrong code, too many sends (wait 15 min), no Wi-Fi, file too big.</div></div>
+
+<div class="col"><div class="lab">Alt: stock keyboard</div><div class="dev"><div class="top">Library</div>
+<div class="inp">Code: K7_</div><div class="kb">KOReader full keyboard (shift, symbols)</div></div>
+<div class="sub">Less code, but small keys and letters a code never has.</div></div>
+</div>
