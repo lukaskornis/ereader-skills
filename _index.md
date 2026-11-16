@@ -1,4 +1,4 @@
-## E-reader skills (Kindle + Kobo, KOReader)
+## E-reader skills (any KOReader reader; tested on Kindle and Kobo)
 
 Make an old e-reader fast and modern with KOReader, then develop and test on it over Wi-Fi with no cables and no tapping.
 

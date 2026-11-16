@@ -8,3 +8,7 @@ __pycache__/
 *.bak*
 *.tar
 .DS_Store
+
+# Personal notes, kept local
+MERGE-CHECKLIST.md
+CHANGELOG.md
