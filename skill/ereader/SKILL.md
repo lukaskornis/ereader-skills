@@ -5,7 +5,7 @@ description: Make a Kindle or Kobo fast and modern on KOReader, then develop and
 
 # E-reader (Kindle + Kobo, KOReader)
 
-The pack is the repo this skill is linked from (`install.sh` links `skill/ereader` into `~/.claude/skills/`; on the author's Mac it is `~/Documents/Skills/ereader-skills/`). Read its `_index.md` first, then load only the docs the task needs.
+The pack is the repo this skill is linked from (`install.sh` links `skill/ereader` into `~/.claude/skills/`). Read its `_index.md` first, then load only the docs the task needs.
 
 - `ink` is on the PATH. Devices are in `~/.config/ink/devices.json`; pick one with `ink -d kobo …`.
 - Items in `kobo.md` and `kindle.md` are UNVERIFIED until tested on the device. Mark each one with the date once it works.
