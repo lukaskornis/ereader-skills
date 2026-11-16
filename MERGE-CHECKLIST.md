@@ -12,7 +12,7 @@ Try each on the device; expected result after the arrow.
 ## Kindle
 6. Shelf opens, home is documents, power-save text shows without a light → correct.
 7. Reader gear tab, first item Page turns: Fast / Quality → Quality is default; Fast flashes less.
-8. Online covers on Wi-Fi → covers fill in for books without one; check the medium-size tiles, one all-black tile was seen (not rechecked, Kindle was offline).
+8. Online covers on Wi-Fi → covers fill in for books without one. Verified 2026-11-16: Kindle looked up 61 books in about 4 min, 4 new covers, medium tiles fine. The all-black tile is The Initiates of the Flame, whose scanned cover really is a black binding.
 9. All four speed patches apply, `ink eval 1+1` answers 2.
 
 ## Both
@@ -23,6 +23,6 @@ Try each on the device; expected result after the arrow.
 
 ## Audit against global rules
 - No tests added: Lua plugin on device, verified by use. Fits the Tweak/Feature tiers, but covers.lua (213 lines) has no golden check.
-- Device-dependent checks above (3, 4, 8, 10) are not verified — rule "test every feature" not fully met.
+- Device-dependent checks above (3, 4, 10) are not verified — rule "test every feature" not fully met.
 - README cold-reader dry run done; 16 findings fixed (Kindle doc linked, one SSH path, no duplicate key or devices.json steps, Kobo install section, jailbreak recovery). The new Kobo install section is not tested from scratch.
 - No system doc for covers.lua beyond shelf.md lines; acceptable since it is part of Shelf.
