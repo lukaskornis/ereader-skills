@@ -8,6 +8,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koreader-install.md` | Installing KOReader with SSH, a launcher and the Wi-Fi drop folder |
 | `speed.md` | Speeding up the reader: CPU, stock UI off, refresh, layout, memory |
 | `kobo.md` | Anything Kobo; it lists what is verified and what isn't |
+| `kindle.md` | Anything Kindle: ink hookup, what is verified, home folder, page-turn quality, safety |
 | `speed-kobo.md` | Kobo speed settings, measurements, CPU and page-turn patches |
 | `koreader-patches.md` | Writing user patches or plugins: stages, menu items, refresh, busybox gotchas |
 | `koreader-redraw.md` | How KOReader repaints and refreshes: setDirty, modes, promotion, e-ink settings, measured timings. Read before uimanager.lua |
@@ -15,7 +16,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |
 | `shelf/shelf.md` | The Shelf plugin: library home screen with covers, tiles or names |
 | `patch-cpu-performance.lua` | KOReader user patch, installed as `patches/2-cpu-performance.lua` on Kobo and Kindle: full CPU clock, with a Settings > Device > Full CPU speed toggle (off: interactive on Kobo, ondemand on Kindle); skipped without a writable governor |
-| `patch-fast-page-turn.lua` | KOReader user patch, installed as `patches/2-fast-page-turn.lua` on Kobo and Kindle (e-ink only): page turns use the DU waveform, and fast swipe bursts are coalesced into one refresh per 0.3 s |
+| `patch-fast-page-turn.lua` | KOReader user patch, installed as `patches/2-fast-page-turn.lua` on Kobo and Kindle (e-ink only): page turns use the DU waveform (toggle: reader gear tab, "Page turns: Fast / Quality", or a gesture; Kindle defaults to Quality), and fast swipe bursts are coalesced into one refresh per 0.3 s |
 | `patch-menu-prebuild.lua` | KOReader user patch, installed as `patches/2-menu-prebuild.lua` on Kobo and Kindle: reader menu built right after a book opens |
 | `patch-ink-eval.lua` | Dev-only KOReader user patch, installed as `patches/2-ink-eval.lua` on Kobo and Kindle: lets `ink eval` and `ink reload` run Lua inside the running KOReader, and reports when the UI is idle and the panel done, so `ink time`, `restart`, `reload` and `burst.sh` stop at once |
 | `prof-timers.lua` | `ink -d kobo eval - < prof-timers.lua`: wraps reader close, file manager, `_repaint`, shelf paint and every refresh mode with timers; read `_G.PROF.log` / `_G.PROF.rlog` after the action |

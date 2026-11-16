@@ -418,7 +418,7 @@ function ShelfWidget:buildBatteryPopup(rows)
     table.insert(rows, self:popupRow("Power save", self:switch(Power.saving()),
         function() Power.setSaving(not Power.saving()) end))
     table.insert(rows, self:popupLine())
-    table.insert(rows, self:popupRow("Wi-Fi and light off, slower CPU", nil, nil, GREY))
+    table.insert(rows, self:popupRow(Device:hasFrontlight() and "Wi-Fi and light off, slower CPU" or "Wi-Fi off, slower CPU", nil, nil, GREY))
 end
 
 function ShelfWidget:buildPopup()

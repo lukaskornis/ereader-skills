@@ -34,7 +34,8 @@ if Device:isKobo() then
     Profile.sensor_file = exists(KOBO_SENSOR_FILE) and KOBO_SENSOR_FILE or nil
     Profile.bookdrop_user_agent = KOBO_USER_AGENT
 elseif Device:isKindle() then
-    Profile.home_dir = Device.home_dir or "/mnt/us/documents"
+    -- KOReader's Kindle home_dir is /mnt/us, which holds its own folders and the system's; books live in documents.
+    Profile.home_dir = "/mnt/us/documents"
     Profile.send_dir = "/mnt/us/documents"
     Profile.saving_governor = "ondemand"
 end
