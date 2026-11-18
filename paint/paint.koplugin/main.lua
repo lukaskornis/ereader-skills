@@ -11,6 +11,7 @@ local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local GestureDetector = require("device/gesturedetector")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local ImageWidget = require("ui/widget/imagewidget")
 local InfoMessage = require("ui/widget/infomessage")
 local lfs = require("libs/libkoreader-lfs")
 local RenderText = require("ui/rendertext")
@@ -23,22 +24,22 @@ local Screen = Device.screen
 local DIR = "/mnt/onboard/paint"
 local CLEAN_DELAY = 0.35
 local SIZES = { 3, 7, 16 }
+local ERASER_SIZES = { 10, 24, 56 }
+local GREYS = { 0x00, 0x55, 0x99, 0xCC }
+local GRIDS = { "none", "lines", "checker", "dots", "hex" }
+local GRID_ICONS = { none = "ban", lines = "border-all", checker = "checker", dots = "grid-dots", hex = "hexagon" }
+local GRID_MIN, GRID_MAX, GRID_STEP = 8, 120, 4
 local STRAIGHT_MIN = 14
 local UNDO_DEPTH = 50
 local UNDO_BYTES = 48 * 1024 * 1024
 local NO_GESTURES = {}
-
-local BUTTONS = {
-    { id = "s1", label = "·" },
-    { id = "s2", label = "●" },
-    { id = "s3", label = "⬤" },
-    { id = "erase", label = "Erase" },
-    { id = "undo", label = "Undo" },
-    { id = "redo", label = "Redo" },
-    { id = "clear", label = "Clear" },
-    { id = "save", label = "Save" },
-    { id = "close", label = "✕" },
-}
+local ICON_DIR = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "icons/"
+local STRIP = { "menu", "undo", "redo", "pen", "fill", "eraser" }
+local STRIP_ICONS = { menu = "menu-2", undo = "arrow-back-up", redo = "arrow-forward-up", pen = "pencil",
+    fill = "bucket", eraser = "eraser" }
+local DEFAULTS = { size = 2, eraser = 2, grey = 1, fill_grey = 2, smooth = true, shapes = false, grid = "none",
+    grid_size = 24, tool = "pen" }
+local WHITE, BLACK = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK
 
 local PaintWidget = InputContainer:extend{
     covers_fullscreen = true,
@@ -54,8 +55,16 @@ function PaintWidget:init()
     self.canvas:fill(Blitbuffer.COLOR_WHITE)
     self.base = self.canvas:copy()
     self.face = Font:getFace("cfont", 26)
-    self.size_idx = 2
-    self.erasing = false
+    self.label_face = Font:getFace("NotoSerif-Regular.ttf", 22)
+    self.icon_px = math.floor(self.bar_h * 0.5)
+    self.icons = {}
+    self.cfg = {}
+    local saved = G_reader_settings:readSetting("paint") or {}
+    for k, v in pairs(DEFAULTS) do
+        if saved[k] == nil then self.cfg[k] = v else self.cfg[k] = saved[k] end
+    end
+    self.pop = nil
+    self.eaten = {}
     self.dirty = nil
     self.contacts = {}
     self.pending = {}
@@ -68,7 +77,7 @@ function PaintWidget:init()
     local swallow = function() return true end
     -- Only toolbar contacts reach the gesture detector; the rest are caught so nothing below reacts.
     self:registerTouchZones({
-        { id = "paint_touch", ges = "touch", screen_zone = full, handler = function(g) return self:onBarTouch(g) end },
+        { id = "paint_touch", ges = "touch", screen_zone = full, handler = function(g) return self:onUiTouch(g) end },
         { id = "paint_tap", ges = "tap", screen_zone = full, handler = swallow },
         { id = "paint_hold", ges = "hold", screen_zone = full, handler = swallow },
         { id = "paint_pan", ges = "pan", screen_zone = full, handler = swallow },
@@ -121,6 +130,10 @@ end
 -- Returns true when the contact belongs to the canvas (drawn here, hidden from the detector).
 function PaintWidget:onContact(tev)
     local slot = tev.slot
+    if self.eaten[slot] then
+        if tev.id == -1 then self.eaten[slot] = nil end
+        return true
+    end
     local c = self.contacts[slot]
     if tev.id == -1 then
         if not c then return false end
@@ -135,13 +148,21 @@ function PaintWidget:onContact(tev)
         return true
     end
     if y >= self.canvas_h or Device.input.gesture_detector:getContact(slot) or not self:isTop() then return false end
+    if self.pop and self:inPop(x, y) then return false end
+    -- A canvas touch while a popover is open only closes it; fill lands in a later slice, so it inks nothing yet.
+    if self.pop or self.cfg.tool == "fill" then
+        self:closePop()
+        self.eaten[slot] = true
+        return true
+    end
     self:startContact(slot, x, y)
     logPoint(tev, x, y, 1)
     return true
 end
 
 function PaintWidget:brush()
-    return self.erasing and SIZES[self.size_idx] * 2 or SIZES[self.size_idx]
+    if self.cfg.tool == "eraser" then return ERASER_SIZES[self.cfg.eraser] end
+    return SIZES[self.cfg.size]
 end
 
 -- Filled disc of radius R as one rect per row; returns the rect it touched.
@@ -201,7 +222,8 @@ local function quad(x0, y0, cx, cy, x1, y1, step, fn)
 end
 
 function PaintWidget:startContact(slot, x, y)
-    local c = { pts = { { x = x, y = y } }, px = x, py = y, mx = x, my = y, erase = self.erasing, size = self:brush() }
+    local c = { pts = { { x = x, y = y } }, px = x, py = y, mx = x, my = y, erase = self.cfg.tool == "eraser",
+        smooth = self.cfg.smooth, size = self:brush() }
     c.step = math.max(1, math.floor(c.size / 4))
     c.ink = function(sx, sy) self:stamp(c, sx, sy, true) end
     self.contacts[slot] = c
@@ -377,7 +399,7 @@ function PaintWidget:commitPending()
     if #pending == 0 then return end
     self.pending = {}
     for _, c in ipairs(pending) do self:commit(c) end
-    UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = self.canvas_h, w = self.dimen.w, h = self.bar_h })
+    self:refreshFrom(self.canvas_h)
 end
 
 -- Redraws a lifted stroke into the committed picture and records it as an undo patch. Ink: three whole-stroke
@@ -386,7 +408,7 @@ end
 function PaintWidget:commit(c)
     local R = c.size / 2
     local samples = {}
-    if c.erase then
+    if c.erase or not c.smooth then
         midpointPath(c.pts, c.step, function(x, y) samples[#samples + 1] = { x = x, y = y } end)
     else
         samples = self:inkSamples(c.pts)
@@ -554,37 +576,321 @@ function PaintWidget:showGuides()
     UIManager:setDirty(self, "full")
 end
 
-function PaintWidget:buttonRect(i)
-    local w = math.floor(self.dimen.w / #BUTTONS)
-    return (i - 1) * w, w
+function PaintWidget:saveCfg()
+    G_reader_settings:saveSetting("paint", self.cfg)
 end
 
-function PaintWidget:onBarTouch(ges)
-    if ges.pos.y >= self.canvas_h then self:hitBar(ges.pos.x) end
+-- Refreshes everything from y down: the bar plus any popover above it.
+function PaintWidget:refreshFrom(top)
+    UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = top, w = self.dimen.w, h = self.dimen.h - top })
+end
+
+-- Icons are rendered once per widget into white BB8 tiles.
+function PaintWidget:icon(name)
+    local tile = self.icons[name]
+    if tile then return tile end
+    local px = self.icon_px
+    tile = Blitbuffer.new(px, px, Blitbuffer.TYPE_BB8)
+    tile:fill(WHITE)
+    local img = ImageWidget:new{ file = ICON_DIR .. name .. ".svg", width = px, height = px, alpha = true }
+    img:paintTo(tile, 0, 0)
+    img:free()
+    self.icons[name] = tile
+    return tile
+end
+
+-- mode: nil plain, "inv" white on black, "dim" greyed out.
+function PaintWidget:drawIcon(bb, name, cx, cy, mode)
+    local px = self.icon_px
+    local x, y = cx - math.floor(px / 2), cy - math.floor(px / 2)
+    if mode == "inv" then bb:invertblitFrom(self:icon(name), x, y, 0, 0, px, px)
+    else bb:blitFrom(self:icon(name), x, y, 0, 0, px, px) end
+    if mode == "dim" then bb:lightenRect(x, y, px, px, 0.7) end
+end
+
+function PaintWidget:drawLabel(bb, x, cy, text, fg)
+    local face = self.label_face
+    RenderText:renderUtf8Text(bb, x, cy + math.floor(face.size / 3), face, text, false, false, fg or BLACK)
+end
+
+function PaintWidget:slotW()
+    return math.floor(self.dimen.w / #STRIP)
+end
+
+-- Pen chip dot: the true brush size in the pen grey, ringed white so it shows on the inverted chip too.
+function PaintWidget:penDot(bb, cx, cy)
+    local r = math.max(2, math.floor(SIZES[self.cfg.size] / 2 + 0.5))
+    disc(bb, cx, cy, r + 2, WHITE, 0, 0)
+    disc(bb, cx, cy, r, Blitbuffer.Color8(GREYS[self.cfg.grey]), 0, 0)
+end
+
+function PaintWidget:drawBar(bb, x, y)
+    local w, h, px = self.dimen.w, self.bar_h, self.icon_px
+    bb:paintRect(x, y, w, h, WHITE)
+    bb:paintRect(x, y, w, 2, BLACK)
+    local sw = self:slotW()
+    local cy = y + math.floor(h / 2) + 1
+    for _, i in ipairs({ 1, 3 }) do bb:paintRect(x + i * sw, y + 14, 2, h - 26, Blitbuffer.COLOR_GRAY_9) end
+    for i, id in ipairs(STRIP) do
+        local cx = x + math.floor((i - 0.5) * sw)
+        local chip = id == "pen" and math.floor(px * 0.9) or 0
+        local icx = cx - math.floor(chip / 2)
+        local mode
+        if id == self.cfg.tool then
+            local bw = px + chip + 28
+            bb:paintRoundedRect(cx - math.floor(bw / 2), y + 10, bw, h - 18, BLACK, 10)
+            mode = "inv"
+        elseif (id == "undo" and #self.undo == 0 and #self.pending == 0) or (id == "redo" and #self.redo == 0) then
+            mode = "dim"
+        end
+        self:drawIcon(bb, STRIP_ICONS[id], icx, cy, mode)
+        if id == "pen" then self:penDot(bb, icx + math.floor(px / 2) + math.floor(chip / 2) + 2, cy) end
+    end
+end
+
+function PaintWidget:onUiTouch(ges)
+    local x, y = ges.pos.x, ges.pos.y
+    if self.pop and self:inPop(x, y) then
+        self:hitPop(x, y)
+    elseif y >= self.canvas_h then
+        self:hitBar(x)
+    end
     return true
 end
 
 function PaintWidget:hitBar(x)
-    local i = math.min(#BUTTONS, math.floor(x / math.floor(self.dimen.w / #BUTTONS)) + 1)
-    local id = BUTTONS[i].id
-    if id == "s1" or id == "s2" or id == "s3" then
-        self.size_idx = tonumber(id:sub(2))
-        self.erasing = false
-    elseif id == "erase" then
-        self.erasing = not self.erasing
+    local id = STRIP[math.min(#STRIP, math.floor(x / self:slotW()) + 1)]
+    local top = self.pop and self.pop.y or self.canvas_h
+    if id == "menu" then
+        self:togglePop("menu")
     elseif id == "undo" then
+        self.pop = nil
         self:stepHistory(self.undo, self.redo, "before")
     elseif id == "redo" then
+        self.pop = nil
         self:stepHistory(self.redo, self.undo, "after")
-    elseif id == "clear" then
-        self:clearCanvas()
-    elseif id == "save" then
-        self:save()
-    elseif id == "close" then
-        UIManager:close(self, "full")
+    elseif id ~= self.cfg.tool then
+        -- First tap picks the tool; a tap on the active tool opens its options.
+        self.pop = nil
+        self.cfg.tool = id
+        self:saveCfg()
+    else
+        self:togglePop(id)
+    end
+    if self.pop then top = math.min(top, self.pop.y) end
+    self:refreshFrom(top)
+end
+
+-- Popovers ---------------------------------------------------------------------------------------------------
+
+function PaintWidget:inPop(x, y)
+    local p = self.pop
+    return p and x >= p.x and x < p.x + p.w and y >= p.y and y < p.y + p.h
+end
+
+function PaintWidget:closePop()
+    local p = self.pop
+    if not p then return end
+    self.pop = nil
+    self:refreshFrom(p.y)
+end
+
+function PaintWidget:togglePop(id)
+    if self.pop and self.pop.id == id then
+        self.pop = nil
         return
     end
-    UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = self.canvas_h, w = self.dimen.w, h = self.bar_h })
+    self.pop = self:buildPop(id)
+end
+
+-- Rows of cells; each row is a list of { w = cells wide, draw = fn(bb, x, y, w, h), act = fn or nil, divider }.
+-- Cells are one bar height square, so every target is as big as a bar button.
+function PaintWidget:buildPop(id)
+    local u, pad = self.bar_h, 8
+    local rows = self["pop_" .. id](self)
+    local cols = 0
+    for _, row in ipairs(rows) do
+        local n = 0
+        for _, cell in ipairs(row) do n = n + (type(cell.w) == "number" and cell.w or 1) end
+        cols = math.max(cols, n)
+    end
+    local pw, ph = cols * u + 2 * pad, #rows * u + 2 * pad
+    local slot = 0
+    for i, s in ipairs(STRIP) do if s == id then slot = i end end
+    local cx = math.floor((slot - 0.5) * self:slotW())
+    local px = math.max(4, math.min(self.dimen.w - pw - 4, cx - math.floor(pw / 2)))
+    local pop = { id = id, x = px, y = self.canvas_h - ph - 8, w = pw, h = ph, cells = {} }
+    for r, row in ipairs(rows) do
+        local cx0 = px + pad
+        local cy0 = pop.y + pad + (r - 1) * u
+        for _, cell in ipairs(row) do
+            local cw = (cell.w == "fill") and (pw - 2 * pad) or (cell.w or 1) * u
+            cell.x, cell.y, cell.cw, cell.ch = cx0, cy0, cw, u
+            pop.cells[#pop.cells + 1] = cell
+            cx0 = cx0 + cw
+        end
+    end
+    return pop
+end
+
+function PaintWidget:hitPop(x, y)
+    for _, cell in ipairs(self.pop.cells) do
+        if cell.act and x >= cell.x and x < cell.x + cell.cw and y >= cell.y and y < cell.y + cell.ch then
+            local id, top = self.pop.id, self.pop.y
+            local keep = cell.act()
+            if self.closed then return end
+            if keep and self.pop then self.pop = self:buildPop(id) else self.pop = nil end
+            self:refreshFrom(math.min(top, self.pop and self.pop.y or top))
+            return
+        end
+    end
+end
+
+function PaintWidget:drawPop(bb, ox, oy)
+    local p = self.pop
+    bb:paintRoundedRect(ox + p.x, oy + p.y, p.w, p.h, WHITE, 10)
+    bb:paintBorder(ox + p.x, oy + p.y, p.w, p.h, 2, BLACK, 10)
+    for _, cell in ipairs(p.cells) do cell.draw(bb, ox + cell.x, oy + cell.y, cell.cw, cell.ch) end
+end
+
+local function ring(bb, x, y, w, h)
+    bb:paintBorder(x + 4, y + 4, w - 8, h - 8, 3, BLACK, 10)
+end
+
+-- A cell that sets cfg[key] = value; selected cells get a ring.
+function PaintWidget:choiceCell(key, value, draw)
+    return {
+        draw = function(bb, x, y, w, h)
+            draw(bb, x + math.floor(w / 2), y + math.floor(h / 2))
+            if self.cfg[key] == value then ring(bb, x, y, w, h) end
+        end,
+        act = function()
+            self.cfg[key] = value
+            self:saveCfg()
+            return true
+        end,
+    }
+end
+
+function PaintWidget:sizeCells(key, sizes, filled)
+    local row = {}
+    for i, s in ipairs(sizes) do
+        local r = math.min(math.floor(self.bar_h / 2) - 10, math.max(2, math.floor(s / 2 + 0.5)))
+        row[i] = self:choiceCell(key, i, function(bb, cx, cy)
+            if filled then disc(bb, cx, cy, r, BLACK, 0, 0)
+            else bb:paintCircle(cx, cy, r, BLACK, 2) end
+        end)
+    end
+    return row
+end
+
+function PaintWidget:greyCells(key)
+    local row = {}
+    local half = math.floor(self.bar_h * 0.28)
+    for i, g in ipairs(GREYS) do
+        row[i] = self:choiceCell(key, i, function(bb, cx, cy)
+            bb:paintRoundedRect(cx - half, cy - half, 2 * half, 2 * half, Blitbuffer.Color8(g), 6)
+            bb:paintBorder(cx - half, cy - half, 2 * half, 2 * half, 2, BLACK, 6)
+        end)
+    end
+    return row
+end
+
+-- Full-width row: icon, serif label, on/off switch.
+function PaintWidget:switchRow(key, icon, label)
+    return { {
+        w = "fill",
+        draw = function(bb, x, y, w, h)
+            local u, cy = self.bar_h, y + math.floor(h / 2)
+            self:drawIcon(bb, icon, x + math.floor(u / 2), cy)
+            self:drawLabel(bb, x + u, cy, label)
+            local sw, sh = math.floor(u * 0.8), math.floor(u * 0.42)
+            local sx, sy = x + w - sw - 10, cy - math.floor(sh / 2)
+            local kr = math.floor(sh / 2) - 4
+            if self.cfg[key] then
+                bb:paintRoundedRect(sx, sy, sw, sh, BLACK, math.floor(sh / 2))
+                disc(bb, sx + sw - math.floor(sh / 2), cy, kr, WHITE, 0, 0)
+            else
+                bb:paintBorder(sx, sy, sw, sh, 2, BLACK, math.floor(sh / 2))
+                disc(bb, sx + math.floor(sh / 2), cy, kr, BLACK, 0, 0)
+            end
+        end,
+        act = function()
+            self.cfg[key] = not self.cfg[key]
+            self:saveCfg()
+            return true
+        end,
+    } }
+end
+
+-- Full-width row: icon and serif label; act returns true to keep the popover open.
+function PaintWidget:actionRow(icon, label, act)
+    return { {
+        w = "fill",
+        draw = function(bb, x, y, w, h)
+            local cy = y + math.floor(h / 2)
+            self:drawIcon(bb, icon, x + math.floor(self.bar_h / 2), cy, not act and "dim" or nil)
+            self:drawLabel(bb, x + self.bar_h, cy, label, not act and Blitbuffer.COLOR_GRAY_9 or nil)
+        end,
+        act = act,
+    } }
+end
+
+function PaintWidget:pop_pen()
+    return {
+        self:sizeCells("size", SIZES, true),
+        self:greyCells("grey"),
+        self:switchRow("smooth", "wave-sine", _("Smooth")),
+        self:switchRow("shapes", "shape", _("Shapes")),
+    }
+end
+
+function PaintWidget:pop_eraser()
+    return { self:sizeCells("eraser", ERASER_SIZES, false) }
+end
+
+function PaintWidget:pop_fill()
+    return { self:greyCells("fill_grey") }
+end
+
+function PaintWidget:pop_menu()
+    local grid_row = {}
+    for i, g in ipairs(GRIDS) do
+        grid_row[i] = self:choiceCell("grid", g, function(bb, cx, cy) self:drawIcon(bb, GRID_ICONS[g], cx, cy) end)
+    end
+    local function step(d)
+        return function()
+            self.cfg.grid_size = math.max(GRID_MIN, math.min(GRID_MAX, self.cfg.grid_size + d))
+            self:saveCfg()
+            return true
+        end
+    end
+    local function iconCell(icon, act)
+        return { draw = function(bb, x, y, w, h)
+            self:drawIcon(bb, icon, x + math.floor(w / 2), y + math.floor(h / 2))
+        end, act = act }
+    end
+    local size_row = {
+        iconCell("minus", step(-GRID_STEP)),
+        { w = 3, draw = function(bb, x, y, w, h)
+            local text = tostring(self.cfg.grid_size)
+            local tw = RenderText:sizeUtf8Text(0, w, self.label_face, text, false, false).x
+            self:drawLabel(bb, x + math.floor((w - tw) / 2), y + math.floor(h / 2), text)
+        end },
+        iconCell("plus", step(GRID_STEP)),
+    }
+    local divider = { { w = "fill", draw = function(bb, x, y, w, h)
+        bb:paintRect(x + 6, y + math.floor(h / 2), w - 12, 2, Blitbuffer.COLOR_GRAY_9)
+    end } }
+    return {
+        self:actionRow("device-floppy", _("Save"), function() self:save() end),
+        self:actionRow("folder-open", _("Open"), nil),
+        self:actionRow("trash", _("Clear"), function() self:clearCanvas() end),
+        self:actionRow("x", _("Close"), function() UIManager:close(self, "full") end),
+        divider,
+        grid_row,
+        size_row,
+    }
 end
 
 function PaintWidget:save()
@@ -595,38 +901,21 @@ function PaintWidget:save()
     UIManager:show(InfoMessage:new{ text = _("Saved ") .. path:match("([^/]+)$"), timeout = 2 })
 end
 
-function PaintWidget:drawBar(bb, x, y)
-    bb:paintRect(x, y, self.dimen.w, self.bar_h, Blitbuffer.COLOR_WHITE)
-    bb:paintRect(x, y, self.dimen.w, 2, Blitbuffer.COLOR_BLACK)
-    local baseline = y + math.floor(self.bar_h / 2) + math.floor(self.face.size / 3)
-    for i, b in ipairs(BUTTONS) do
-        local bx, bw = self:buttonRect(i)
-        local active = (b.id == "erase" and self.erasing)
-            or (not self.erasing and b.id == "s" .. self.size_idx)
-        local idle = (b.id == "undo" and #self.undo == 0 and #self.pending == 0)
-            or (b.id == "redo" and #self.redo == 0)
-        local fg = idle and Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_BLACK
-        if active then
-            bb:paintRect(x + bx + 4, y + 6, bw - 8, self.bar_h - 10, Blitbuffer.COLOR_BLACK)
-            fg = Blitbuffer.COLOR_WHITE
-        end
-        local tw = RenderText:sizeUtf8Text(0, bw, self.face, b.label, false, false).x
-        RenderText:renderUtf8Text(bb, x + bx + math.floor((bw - tw) / 2), baseline, self.face, b.label, false, false, fg)
-    end
-end
-
 function PaintWidget:paintTo(bb, x, y)
     bb:blitFrom(self.canvas, x, y, 0, 0, self.dimen.w, self.canvas_h)
     self:drawBar(bb, x, y + self.canvas_h)
+    if self.pop then self:drawPop(bb, x, y) end
 end
 
 function PaintWidget:onCloseWidget()
+    self.closed = true
     self:unhookInput()
     UIManager:unschedule(self.clean_cb)
     self.canvas:free()
     self.base:free()
     for _, p in ipairs(self.undo) do freePatch(p) end
     for _, p in ipairs(self.redo) do freePatch(p) end
+    for _, tile in pairs(self.icons) do tile:free() end
 end
 
 local Paint = WidgetContainer:extend{ name = "paint" }
