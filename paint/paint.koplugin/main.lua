@@ -19,6 +19,7 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local time = require("ui/time")
 local _ = require("gettext")
+local ffi = require("ffi")
 local Screen = Device.screen
 
 local DIR = "/mnt/onboard/paint"
@@ -30,6 +31,8 @@ local GRIDS = { "none", "lines", "checker", "dots", "hex" }
 local GRID_ICONS = { none = "ban", lines = "border-all", checker = "checker", dots = "grid-dots", hex = "hexagon" }
 local GRID_MIN, GRID_MAX, GRID_STEP = 8, 120, 4
 local STRAIGHT_MIN = 14
+-- Fill walls: pixels darker than this, so a stroke's light outer ring is filled over and its darker ring holds.
+local FILL_WALL = 0x80
 local UNDO_DEPTH = 50
 local UNDO_BYTES = 48 * 1024 * 1024
 local NO_GESTURES = {}
@@ -149,10 +152,10 @@ function PaintWidget:onContact(tev)
     end
     if y >= self.canvas_h or Device.input.gesture_detector:getContact(slot) or not self:isTop() then return false end
     if self.pop and self:inPop(x, y) then return false end
-    -- A canvas touch while a popover is open only closes it; fill lands in a later slice, so it inks nothing yet.
+    -- A canvas touch while a popover is open only closes it; a fill-tool touch fills and is not inked.
     if self.pop or self.cfg.tool == "fill" then
-        self:closePop()
         self.eaten[slot] = true
+        if self.pop then self:closePop() else self:fillAt(x, y) end
         return true
     end
     self:startContact(slot, x, y)
@@ -223,7 +226,7 @@ end
 
 function PaintWidget:startContact(slot, x, y)
     local c = { pts = { { x = x, y = y } }, px = x, py = y, mx = x, my = y, erase = self.cfg.tool == "eraser",
-        smooth = self.cfg.smooth, size = self:brush() }
+        smooth = self.cfg.smooth, size = self:brush(), grey = GREYS[self.cfg.grey] }
     c.step = math.max(1, math.floor(c.size / 4))
     c.ink = function(sx, sy) self:stamp(c, sx, sy, true) end
     self.contacts[slot] = c
@@ -426,10 +429,12 @@ function PaintWidget:commit(c)
     else
         local scratch = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
         scratch:fill(Blitbuffer.COLOR_WHITE)
-        -- Widest and lightest first, so a ring never covers an earlier core.
+        -- Widest and lightest first, so a ring never covers an earlier core. Each ring is lightened toward
+        -- white by the pen grey, so the core lands exactly on the grey.
         local rings = { { R + 1, 0xC8 }, { R + 0.5, 0x70 }, { R, 0x00 } }
+        local keep = (255 - c.grey) / 255
         for _, ring in ipairs(rings) do
-            local color = Blitbuffer.Color8(ring[2])
+            local color = Blitbuffer.Color8(math.floor(255 - (255 - ring[2]) * keep + 0.5))
             for _, p in ipairs(samples) do disc(scratch, p.x, p.y, ring[1], color, ox, oy) end
         end
         self.base:blitFrom(scratch, ox, oy, 0, 0, sw, sh, self.base.setPixelMultiply)
@@ -439,6 +444,79 @@ function PaintWidget:commit(c)
     after:blitFrom(self.base, 0, 0, ox, oy, sw, sh)
     self:pushPatch({ x = ox, y = oy, w = sw, h = sh, before = before, after = after })
     self:showBase(ox, oy, sw, sh)
+end
+
+-- Marks the 4-connected region around (sx, sy) in a w*h byte mask. A light seed spreads over every pixel at or
+-- above FILL_WALL; a dark seed (an earlier dark fill) only over its exact value. Returns the mask and its box.
+local function floodMask(bb, sx, sy)
+    local w, h, stride = bb:getWidth(), bb:getHeight(), tonumber(bb.stride)
+    local px = ffi.cast("uint8_t*", bb.data)
+    local seed = px[sy * stride + sx]
+    local lo, hi = FILL_WALL, 255
+    if seed < FILL_WALL then lo, hi = seed, seed end
+    local mask = ffi.new("uint8_t[?]", w * h)
+    local function open(x, y)
+        local v = px[y * stride + x]
+        return v >= lo and v <= hi and mask[y * w + x] == 0
+    end
+    local x1, y1, x2, y2 = sx, sy, sx, sy
+    local stack = { sx, sy }
+    while #stack > 0 do
+        local y = table.remove(stack)
+        local x = table.remove(stack)
+        if open(x, y) then
+            local l, r = x, x
+            while l > 0 and open(l - 1, y) do l = l - 1 end
+            while r < w - 1 and open(r + 1, y) do r = r + 1 end
+            ffi.fill(mask + y * w + l, r - l + 1, 1)
+            if l < x1 then x1 = l end
+            if r > x2 then x2 = r end
+            if y < y1 then y1 = y end
+            if y > y2 then y2 = y end
+            for ny = y - 1, y + 1, 2 do
+                if ny >= 0 and ny < h then
+                    local run = false
+                    for nx = l, r do
+                        if open(nx, ny) then
+                            if not run then stack[#stack + 1] = nx stack[#stack + 1] = ny run = true end
+                        else
+                            run = false
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return mask, x1, y1, x2 + 1, y2 + 1
+end
+
+-- Bucket fill at a canvas point into the committed picture, stored as one undo patch of the filled box.
+function PaintWidget:fillAt(x, y)
+    self:commitPending()
+    local base = self.base
+    local mask, x1, y1, x2, y2 = floodMask(base, x, y)
+    local sw, sh = x2 - x1, y2 - y1
+    local before = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
+    before:blitFrom(base, 0, 0, x1, y1, sw, sh)
+    local w, stride = base:getWidth(), tonumber(base.stride)
+    local px = ffi.cast("uint8_t*", base.data)
+    local grey = GREYS[self.cfg.fill_grey]
+    local changed = false
+    for row = y1, y2 - 1 do
+        local m, p = row * w, row * stride
+        for col = x1, x2 - 1 do
+            if mask[m + col] ~= 0 and px[p + col] ~= grey then px[p + col] = grey changed = true end
+        end
+    end
+    if not changed then
+        before:free()
+        return
+    end
+    local after = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
+    after:blitFrom(base, 0, 0, x1, y1, sw, sh)
+    self:pushPatch({ x = x1, y = y1, w = sw, h = sh, before = before, after = after })
+    self:showBase(x1, y1, sw, sh)
+    self:refreshFrom(self.canvas_h)
 end
 
 -- Copies the committed picture over the canvas rect, re-inks strokes still under a finger, repaints.
