@@ -1,12 +1,15 @@
 --[[
-Paint: full-screen canvas drawn with a finger. A touch or pan draws straight into the framebuffer and a
-copy canvas, and only the touched rect is refreshed with A2. Shortly after the last stroke the rect gets
-one clean AUTO refresh. The bottom bar holds tools; it is never drawn over by the canvas.
+Paint: full-screen canvas drawn with fingers, several at once. While Paint is open it reads raw touch contacts
+before KOReader's gesture detector: each contact that lands on the canvas is drawn per input frame as smooth
+midpoint curves straight into the framebuffer and refreshed with A2, and the detector never sees it. Toolbar
+touches pass through as normal gestures. Shortly after the last lift each stroke is redrawn anti-aliased into
+the committed canvas and stored as an undo patch (before and after of its box only).
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
+local GestureDetector = require("device/gesturedetector")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InfoMessage = require("ui/widget/infomessage")
 local lfs = require("libs/libkoreader-lfs")
@@ -21,13 +24,17 @@ local DIR = "/mnt/onboard/paint"
 local CLEAN_DELAY = 0.35
 local SIZES = { 3, 7, 16 }
 local STRAIGHT_MIN = 14
-local UNDO_DEPTH = 8
+local UNDO_DEPTH = 50
+local UNDO_BYTES = 48 * 1024 * 1024
+local NO_GESTURES = {}
 
 local BUTTONS = {
     { id = "s1", label = "·" },
     { id = "s2", label = "●" },
     { id = "s3", label = "⬤" },
     { id = "erase", label = "Erase" },
+    { id = "undo", label = "Undo" },
+    { id = "redo", label = "Redo" },
     { id = "clear", label = "Clear" },
     { id = "save", label = "Save" },
     { id = "close", label = "✕" },
@@ -42,26 +49,95 @@ function PaintWidget:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     self.bar_h = Screen:scaleBySize(56)
     self.canvas_h = self.dimen.h - self.bar_h
+    -- canvas = committed picture plus live ink; base = committed picture only.
     self.canvas = Blitbuffer.new(self.dimen.w, self.canvas_h, Blitbuffer.TYPE_BB8)
     self.canvas:fill(Blitbuffer.COLOR_WHITE)
+    self.base = self.canvas:copy()
     self.face = Font:getFace("cfont", 26)
     self.size_idx = 2
     self.erasing = false
-    self.last = nil
     self.dirty = nil
-    self.pts = {}
+    self.contacts = {}
+    self.pending = {}
     self.undo = {}
-    self.clean_cb = function() self:onIdle() end
+    self.redo = {}
+    self.undo_bytes = 0
+    self.probe = { pos = { x = 0, y = 0 } }
+    self.clean_cb = function() self:commitPending() end
     local full = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 }
+    local swallow = function() return true end
+    -- Only toolbar contacts reach the gesture detector; the rest are caught so nothing below reacts.
     self:registerTouchZones({
-        { id = "paint_touch", ges = "touch", screen_zone = full, handler = function(g) return self:onPoint(g, true) end },
-        { id = "paint_pan", ges = "pan", screen_zone = full, handler = function(g) return self:onPoint(g, false) end },
-        { id = "paint_pan_end", ges = "pan_release", screen_zone = full, handler = function() self:endStroke() return true end },
-        { id = "paint_tap", ges = "tap", screen_zone = full, handler = function() self:endStroke() return true end },
-        { id = "paint_undo", ges = "two_finger_tap", screen_zone = full, handler = function() return self:undoStroke() end },
-        { id = "paint_hold", ges = "hold", screen_zone = full, handler = function() return true end },
-        { id = "paint_swipe", ges = "swipe", screen_zone = full, handler = function() self:endStroke() return true end },
+        { id = "paint_touch", ges = "touch", screen_zone = full, handler = function(g) return self:onBarTouch(g) end },
+        { id = "paint_tap", ges = "tap", screen_zone = full, handler = swallow },
+        { id = "paint_hold", ges = "hold", screen_zone = full, handler = swallow },
+        { id = "paint_pan", ges = "pan", screen_zone = full, handler = swallow },
+        { id = "paint_swipe", ges = "swipe", screen_zone = full, handler = swallow },
+        { id = "paint_two_tap", ges = "two_finger_tap", screen_zone = full, handler = swallow },
     })
+    self:hookInput()
+end
+
+-- Wraps this detector instance's feedEvent; setting the field back to nil restores the class method.
+function PaintWidget:hookInput()
+    local pass = {}
+    Device.input.gesture_detector.feedEvent = function(detector, tevs)
+        for i = #pass, 1, -1 do pass[i] = nil end
+        local drew = false
+        for _, tev in ipairs(tevs) do
+            if self:onContact(tev) then drew = true else pass[#pass + 1] = tev end
+        end
+        if drew then self:flush() end
+        if #pass == 0 then return NO_GESTURES end
+        return GestureDetector.feedEvent(detector, pass)
+    end
+end
+
+function PaintWidget:unhookInput()
+    Device.input.gesture_detector.feedEvent = nil
+end
+
+function PaintWidget:isTop()
+    local stack = UIManager._window_stack
+    return stack[#stack] and stack[#stack].widget == self
+end
+
+-- Same rotation the detector applies to gesture positions.
+function PaintWidget:toScreen(x, y)
+    local probe = self.probe
+    probe.pos.x, probe.pos.y = x, y
+    Device.input.gesture_detector:translateCoordinates(probe, Screen:getTouchRotation())
+    return probe.pos.x, probe.pos.y
+end
+
+_G.PAINT_LOG = _G.PAINT_LOG or {}
+
+-- Log row: { ms, x, y, phase (1 down, 0 move, 2 lift), slot }.
+local function logPoint(tev, x, y, phase)
+    local log = _G.PAINT_LOG
+    if #log < 20000 then log[#log + 1] = { time.to_ms(tev.timev), x, y, phase, tev.slot } end
+end
+
+-- Returns true when the contact belongs to the canvas (drawn here, hidden from the detector).
+function PaintWidget:onContact(tev)
+    local slot = tev.slot
+    local c = self.contacts[slot]
+    if tev.id == -1 then
+        if not c then return false end
+        self:liftContact(slot, c)
+        logPoint(tev, c.px, c.py, 2)
+        return true
+    end
+    local x, y = self:toScreen(tev.x, tev.y)
+    if c then
+        self:moveContact(c, x, y)
+        logPoint(tev, x, y, 0)
+        return true
+    end
+    if y >= self.canvas_h or Device.input.gesture_detector:getContact(slot) or not self:isTop() then return false end
+    self:startContact(slot, x, y)
+    logPoint(tev, x, y, 1)
+    return true
 end
 
 function PaintWidget:brush()
@@ -98,48 +174,70 @@ local function grow(box, x1, y1, x2, y2)
     return box
 end
 
-function PaintWidget:stamp(x, y)
-    local R = self:brush() / 2
-    local color = self.erasing and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+local function strokeColor(c)
+    return c.erase and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+end
+
+-- Live stamp into the canvas and the framebuffer; to_screen false only re-inks the canvas.
+function PaintWidget:stamp(c, x, y, to_screen)
+    local R = c.size / 2
+    local color = strokeColor(c)
     local x1, y1, x2, y2 = disc(self.canvas, x, y, R, color, 0, 0)
-    if x2 <= x1 then return end
+    if x2 <= x1 or not to_screen then return end
     disc(Screen.bb, x, y, R, color, 0, 0)
     self.dirty = grow(self.dirty, x1, y1, x2, y2)
-    self.stroke_box = grow(self.stroke_box, x1, y1, x2, y2)
+    c.box = grow(c.box, x1, y1, x2, y2)
 end
 
--- Straight capsule between raw points: no smoothing while drawing, so a fast stroke never gaps or waves.
-function PaintWidget:line(x0, y0, x1, y1)
-    local dx, dy = x1 - x0, y1 - y0
-    local step = math.max(1, math.floor(self:brush() / 4))
-    local n = math.max(1, math.floor(math.max(math.abs(dx), math.abs(dy)) / step))
+-- Quadratic Bezier from (x0, y0) to (x1, y1) bent toward (cx, cy), stamped every quarter brush.
+local function quad(x0, y0, cx, cy, x1, y1, step, fn)
+    local len = math.sqrt((cx - x0) ^ 2 + (cy - y0) ^ 2) + math.sqrt((x1 - cx) ^ 2 + (y1 - cy) ^ 2)
+    local n = math.max(1, math.floor(len / step))
     for i = 1, n do
-        self:stamp(math.floor(x0 + dx * i / n + 0.5), math.floor(y0 + dy * i / n + 0.5))
+        local t = i / n
+        local a, b, d = (1 - t) * (1 - t), 2 * (1 - t) * t, t * t
+        fn(math.floor(a * x0 + b * cx + d * x1 + 0.5), math.floor(a * y0 + b * cy + d * y1 + 0.5))
     end
 end
 
-_G.PAINT_LOG = _G.PAINT_LOG or {}
+function PaintWidget:startContact(slot, x, y)
+    local c = { pts = { { x = x, y = y } }, px = x, py = y, mx = x, my = y, erase = self.erasing, size = self:brush() }
+    c.step = math.max(1, math.floor(c.size / 4))
+    c.ink = function(sx, sy) self:stamp(c, sx, sy, true) end
+    self.contacts[slot] = c
+    UIManager:unschedule(self.clean_cb)
+    self:stamp(c, x, y, true)
+end
 
-function PaintWidget:onPoint(ges, is_start)
-    local x, y = ges.pos.x, ges.pos.y
-    local log = _G.PAINT_LOG
-    if #log < 6000 then log[#log + 1] = { time.to_ms(time.now()), x, y, is_start and 1 or 0 } end
-    if y >= self.canvas_h then
-        if is_start then self:hitBar(x) end
-        return true
+-- Midpoint curves: each new raw point ends the curve at the midpoint of the last two, bent through the
+-- previous raw point, so the live line is smooth and only half a segment behind the finger.
+function PaintWidget:moveContact(c, x, y)
+    if x == c.px and y == c.py then return end
+    local mx, my = (c.px + x) / 2, (c.py + y) / 2
+    quad(c.mx, c.my, c.px, c.py, mx, my, c.step, c.ink)
+    c.mx, c.my, c.px, c.py = mx, my, x, y
+    local p = c.pts[#c.pts]
+    if math.abs(p.x - x) + math.abs(p.y - y) >= 2 then c.pts[#c.pts + 1] = { x = x, y = y } end
+end
+
+function PaintWidget:liftContact(slot, c)
+    quad(c.mx, c.my, (c.mx + c.px) / 2, (c.my + c.py) / 2, c.px, c.py, c.step, c.ink)
+    local last = c.pts[#c.pts]
+    if last.x ~= c.px or last.y ~= c.py then c.pts[#c.pts + 1] = { x = c.px, y = c.py } end
+    self.contacts[slot] = nil
+    if c.box then self.pending[#self.pending + 1] = c end
+end
+
+function PaintWidget:flush()
+    local d = self.dirty
+    if d then
+        self.dirty = nil
+        Screen:refreshA2(d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1)
     end
-    if is_start or not self.last then
-        self:beginStroke()
-        self:stamp(x, y)
-        self.pts[1] = { x = x, y = y }
-    else
-        self:line(self.last.x, self.last.y, x, y)
-        local p = self.pts[#self.pts]
-        if math.abs(p.x - x) + math.abs(p.y - y) >= 2 then self.pts[#self.pts + 1] = { x = x, y = y } end
+    if next(self.contacts) == nil and #self.pending > 0 then
+        UIManager:unschedule(self.clean_cb)
+        UIManager:scheduleIn(CLEAN_DELAY, self.clean_cb)
     end
-    self.last = { x = x, y = y }
-    self:flush()
-    return true
 end
 
 -- Douglas-Peucker: keeps only points that stick out more than eps from the chord.
@@ -227,109 +325,151 @@ local function smoothCurve(pts)
     return samples
 end
 
-function PaintWidget:pushUndo()
-    table.insert(self.undo, self.canvas:copy())
-    if #self.undo > UNDO_DEPTH then table.remove(self.undo, 1):free() end
+-- The live midpoint path through a point list, for replays (erase commits, re-inking open strokes).
+local function midpointPath(pts, step, fn)
+    local n = #pts
+    fn(pts[1].x, pts[1].y)
+    local mx, my = pts[1].x, pts[1].y
+    for i = 2, n do
+        local p, q = pts[i - 1], pts[i]
+        local nx, ny = (p.x + q.x) / 2, (p.y + q.y) / 2
+        quad(mx, my, p.x, p.y, nx, ny, step, fn)
+        mx, my = nx, ny
+    end
+    local last = pts[n]
+    quad(mx, my, (mx + last.x) / 2, (my + last.y) / 2, last.x, last.y, step, fn)
 end
 
--- Two-finger tap: back to the canvas as it was before the last stroke (or clear).
-function PaintWidget:undoStroke()
-    self.last = nil
-    self:finishStroke()
-    local prev = table.remove(self.undo)
-    if not prev then return true end
-    self.canvas:blitFrom(prev, 0, 0, 0, 0, self.dimen.w, self.canvas_h)
-    prev:free()
-    self.snap = nil
-    UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.canvas_h })
-    return true
+-- Final ink path: one snapped line, a polyline of sharp corners, or Catmull-Rom between corners; about
+-- one sample per 1-2 px.
+function PaintWidget:inkSamples(pts)
+    local smooth, corners
+    pts, smooth, corners = self:straighten(pts)
+    local samples = {}
+    local n = #pts
+    if smooth then
+        local from = 1
+        corners[#corners + 1] = n
+        for _, c in ipairs(corners) do
+            local part = {}
+            for i = from, c do part[#part + 1] = pts[i] end
+            local piece = smoothCurve(part)
+            for k = (from == 1 and 1 or 2), #piece do samples[#samples + 1] = piece[k] end
+            from = c
+        end
+        return samples
+    end
+    samples[1] = pts[1]
+    for i = 1, n - 1 do
+        local p1, p2 = pts[i], pts[i + 1]
+        local steps = math.max(1, math.max(math.abs(p2.x - p1.x), math.abs(p2.y - p1.y)))
+        for k = 1, steps do
+            samples[#samples + 1] = { x = math.floor(p1.x + (p2.x - p1.x) * k / steps + 0.5),
+                                      y = math.floor(p1.y + (p2.y - p1.y) * k / steps + 0.5) }
+        end
+    end
+    return samples
 end
 
-function PaintWidget:beginStroke()
-    self:finishStroke()
-    self:pushUndo()
-    self.snap = self.undo[#self.undo]
-    self.pts = {}
-    self.stroke_box = nil
-    self.stroke_erase = self.erasing
-    self.stroke_size = self:brush()
-end
-
-function PaintWidget:endStroke()
-    self.last = nil
-    self:flush()
-end
-
--- Redraws the finished stroke from its points: Catmull-Rom through them, three discs per sample
--- (gray rings outside the black core) into a white scratch buffer that multiplies onto the old canvas.
-function PaintWidget:finishStroke()
+function PaintWidget:commitPending()
     UIManager:unschedule(self.clean_cb)
-    local box, pts = self.stroke_box, self.pts
-    self.stroke_box = nil
-    self.pts = {}
-    if not box then return end
-    local rect = Geom:new{ x = box.x1, y = box.y1, w = box.x2 - box.x1, h = box.y2 - box.y1 }
-    if not self.stroke_erase and #pts >= 1 and self.snap then
-        local pad = 3
-        local ox, oy = math.max(0, box.x1 - pad), math.max(0, box.y1 - pad)
-        local ex, ey = math.min(self.dimen.w, box.x2 + pad), math.min(self.canvas_h, box.y2 + pad)
-        local sw, sh = ex - ox, ey - oy
+    local pending = self.pending
+    if #pending == 0 then return end
+    self.pending = {}
+    for _, c in ipairs(pending) do self:commit(c) end
+    UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = self.canvas_h, w = self.dimen.w, h = self.bar_h })
+end
+
+-- Redraws a lifted stroke into the committed picture and records it as an undo patch. Ink: three whole-stroke
+-- disc passes (gray rings outside the black core) into a white scratch that multiplies onto the base. Erase:
+-- white discs along the live path.
+function PaintWidget:commit(c)
+    local R = c.size / 2
+    local samples = {}
+    if c.erase then
+        midpointPath(c.pts, c.step, function(x, y) samples[#samples + 1] = { x = x, y = y } end)
+    else
+        samples = self:inkSamples(c.pts)
+    end
+    local box = { x1 = c.box.x1, y1 = c.box.y1, x2 = c.box.x2, y2 = c.box.y2 }
+    for _, p in ipairs(samples) do grow(box, p.x, p.y, p.x + 1, p.y + 1) end
+    local pad = math.ceil(R) + 3
+    local ox, oy = math.max(0, box.x1 - pad), math.max(0, box.y1 - pad)
+    local sw = math.min(self.dimen.w, box.x2 + pad) - ox
+    local sh = math.min(self.canvas_h, box.y2 + pad) - oy
+    local before = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
+    before:blitFrom(self.base, 0, 0, ox, oy, sw, sh)
+    if c.erase then
+        for _, p in ipairs(samples) do disc(self.base, p.x, p.y, R, Blitbuffer.COLOR_WHITE, 0, 0) end
+    else
         local scratch = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
         scratch:fill(Blitbuffer.COLOR_WHITE)
-        local R = self.stroke_size / 2
-        local smooth, corners
-        pts, smooth, corners = self:straighten(pts)
-        local samples = {}
-        local n = #pts
-        if smooth then
-            local from = 1
-            corners[#corners + 1] = n
-            for _, c in ipairs(corners) do
-                local part = {}
-                for i = from, c do part[#part + 1] = pts[i] end
-                local piece = smoothCurve(part)
-                for k = (from == 1 and 1 or 2), #piece do samples[#samples + 1] = piece[k] end
-                from = c
-            end
-        else
-            samples[1] = pts[1]
-            for i = 1, n - 1 do
-                local p1, p2 = pts[i], pts[i + 1]
-                local steps = math.max(1, math.max(math.abs(p2.x - p1.x), math.abs(p2.y - p1.y)))
-                for k = 1, steps do
-                    samples[#samples + 1] = { x = math.floor(p1.x + (p2.x - p1.x) * k / steps + 0.5),
-                                              y = math.floor(p1.y + (p2.y - p1.y) * k / steps + 0.5) }
-                end
-            end
-        end
-        -- Whole-stroke passes, widest and lightest first, so a ring never covers an earlier core.
+        -- Widest and lightest first, so a ring never covers an earlier core.
         local rings = { { R + 1, 0xC8 }, { R + 0.5, 0x70 }, { R, 0x00 } }
         for _, ring in ipairs(rings) do
             local color = Blitbuffer.Color8(ring[2])
             for _, p in ipairs(samples) do disc(scratch, p.x, p.y, ring[1], color, ox, oy) end
         end
-        self.canvas:blitFrom(self.snap, ox, oy, ox, oy, sw, sh)
-        self.canvas:blitFrom(scratch, ox, oy, 0, 0, sw, sh, self.canvas.setPixelMultiply)
+        self.base:blitFrom(scratch, ox, oy, 0, 0, sw, sh, self.base.setPixelMultiply)
         scratch:free()
-        rect = Geom:new{ x = ox, y = oy, w = sw, h = sh }
     end
-    UIManager:setDirty(self, "ui", rect)
+    local after = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BB8)
+    after:blitFrom(self.base, 0, 0, ox, oy, sw, sh)
+    self:pushPatch({ x = ox, y = oy, w = sw, h = sh, before = before, after = after })
+    self:showBase(ox, oy, sw, sh)
 end
 
-function PaintWidget:flush()
-    local d = self.dirty
-    if d then
-        self.dirty = nil
-        Screen:refreshA2(d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1)
+-- Copies the committed picture over the canvas rect, re-inks strokes still under a finger, repaints.
+function PaintWidget:showBase(x, y, w, h)
+    self.canvas:blitFrom(self.base, x, y, x, y, w, h)
+    for _, c in pairs(self.contacts) do
+        local b = c.box
+        if b and b.x1 < x + w and b.x2 > x and b.y1 < y + h and b.y2 > y then
+            midpointPath(c.pts, c.step, function(sx, sy) self:stamp(c, sx, sy, false) end)
+        end
     end
-    if not self.last then
-        UIManager:unschedule(self.clean_cb)
-        UIManager:scheduleIn(CLEAN_DELAY, self.clean_cb)
+    UIManager:setDirty(self, "ui", Geom:new{ x = x, y = y, w = w, h = h })
+end
+
+local function freePatch(p)
+    p.before:free()
+    p.after:free()
+end
+
+function PaintWidget:pushPatch(p)
+    for _, r in ipairs(self.redo) do
+        self.undo_bytes = self.undo_bytes - r.w * r.h * 2
+        freePatch(r)
+    end
+    self.redo = {}
+    self.undo[#self.undo + 1] = p
+    self.undo_bytes = self.undo_bytes + p.w * p.h * 2
+    while #self.undo > 1 and (#self.undo > UNDO_DEPTH or self.undo_bytes > UNDO_BYTES) do
+        local old = table.remove(self.undo, 1)
+        self.undo_bytes = self.undo_bytes - old.w * old.h * 2
+        freePatch(old)
     end
 end
 
-function PaintWidget:onIdle()
-    self:finishStroke()
+-- Moves the newest patch from one stack to the other and puts its before (undo) or after (redo) on the canvas.
+function PaintWidget:stepHistory(from, to, side)
+    self:commitPending()
+    local p = table.remove(from)
+    if not p then return end
+    to[#to + 1] = p
+    self.base:blitFrom(p[side], p.x, p.y, 0, 0, p.w, p.h)
+    self:showBase(p.x, p.y, p.w, p.h)
+end
+
+function PaintWidget:clearCanvas()
+    self:commitPending()
+    local w, h = self.dimen.w, self.canvas_h
+    local before = self.base:copy()
+    local after = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8)
+    after:fill(Blitbuffer.COLOR_WHITE)
+    self.base:fill(Blitbuffer.COLOR_WHITE)
+    self:pushPatch({ x = 0, y = 0, w = w, h = h, before = before, after = after })
+    self:showBase(0, 0, w, h)
 end
 
 -- Dev tool: numbered gray guide shapes to trace, one stroke each, in order. Guides land in _G.PAINT_GUIDES and
@@ -392,6 +532,7 @@ end
 
 function PaintWidget:showGuides()
     local shapes = guideShapes(self.dimen.w, self.canvas_h)
+    self:commitPending()
     self.canvas:fill(Blitbuffer.COLOR_WHITE)
     local gray = Blitbuffer.Color8(0xB0)
     for i, sh in ipairs(shapes) do
@@ -407,15 +548,20 @@ function PaintWidget:showGuides()
         RenderText:renderUtf8Text(self.canvas, p[1].x + 14, p[1].y - 10, self.face, tostring(i), false, false,
             Blitbuffer.COLOR_BLACK)
     end
+    self.base:blitFrom(self.canvas, 0, 0, 0, 0, self.dimen.w, self.canvas_h)
     _G.PAINT_GUIDES = shapes
     _G.PAINT_LOG = {}
-    self.snap = nil
     UIManager:setDirty(self, "full")
 end
 
 function PaintWidget:buttonRect(i)
     local w = math.floor(self.dimen.w / #BUTTONS)
     return (i - 1) * w, w
+end
+
+function PaintWidget:onBarTouch(ges)
+    if ges.pos.y >= self.canvas_h then self:hitBar(ges.pos.x) end
+    return true
 end
 
 function PaintWidget:hitBar(x)
@@ -426,12 +572,12 @@ function PaintWidget:hitBar(x)
         self.erasing = false
     elseif id == "erase" then
         self.erasing = not self.erasing
+    elseif id == "undo" then
+        self:stepHistory(self.undo, self.redo, "before")
+    elseif id == "redo" then
+        self:stepHistory(self.redo, self.undo, "after")
     elseif id == "clear" then
-        self:finishStroke()
-        self:pushUndo()
-        self.canvas:fill(Blitbuffer.COLOR_WHITE)
-        UIManager:setDirty(self, "full")
-        return
+        self:clearCanvas()
     elseif id == "save" then
         self:save()
     elseif id == "close" then
@@ -442,9 +588,10 @@ function PaintWidget:hitBar(x)
 end
 
 function PaintWidget:save()
+    self:commitPending()
     if lfs.attributes(DIR, "mode") ~= "directory" then lfs.mkdir(DIR) end
     local path = DIR .. "/" .. os.date("%Y-%m-%d %H-%M-%S") .. ".png"
-    self.canvas:writePNG(path)
+    self.base:writePNG(path)
     UIManager:show(InfoMessage:new{ text = _("Saved ") .. path:match("([^/]+)$"), timeout = 2 })
 end
 
@@ -456,7 +603,9 @@ function PaintWidget:drawBar(bb, x, y)
         local bx, bw = self:buttonRect(i)
         local active = (b.id == "erase" and self.erasing)
             or (not self.erasing and b.id == "s" .. self.size_idx)
-        local fg = Blitbuffer.COLOR_BLACK
+        local idle = (b.id == "undo" and #self.undo == 0 and #self.pending == 0)
+            or (b.id == "redo" and #self.redo == 0)
+        local fg = idle and Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_BLACK
         if active then
             bb:paintRect(x + bx + 4, y + 6, bw - 8, self.bar_h - 10, Blitbuffer.COLOR_BLACK)
             fg = Blitbuffer.COLOR_WHITE
@@ -472,9 +621,12 @@ function PaintWidget:paintTo(bb, x, y)
 end
 
 function PaintWidget:onCloseWidget()
+    self:unhookInput()
     UIManager:unschedule(self.clean_cb)
     self.canvas:free()
-    for _, bb in ipairs(self.undo) do bb:free() end
+    self.base:free()
+    for _, p in ipairs(self.undo) do freePatch(p) end
+    for _, p in ipairs(self.redo) do freePatch(p) end
 end
 
 local Paint = WidgetContainer:extend{ name = "paint" }
