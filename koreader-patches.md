@@ -33,3 +33,19 @@ Applies to the Kindle and the Kobo. Verified on KOReader v2026.07.1.
 ## Device shell gotchas
 - In busybox 1.31 on the Kobo, `pkill -x` and `pgrep -x` never match. Use `killall NAME` or `pidof NAME`.
 - After a restart, KOReader opens whatever was showing on exit: the file browser or the last book.
+
+## Drawing and touch input (learned 2026-11-18, Paint plugin)
+- Fast ink: paint straight into `Screen.bb` and refresh only that rect with `Screen:refreshA2(x, y, w, h)`; keep the real picture in your own `Blitbuffer.new(w, h, TYPE_BB8)` and blit it in `paintTo`. One AUTO refresh (`setDirty(widget, "ui", rect)`) about 0.35 s after the last stroke restores gray levels.
+- Touch zones for a canvas: `touch` (finger down, with `ges.pos`), `pan` (pos is the current point), `pan_release`, `tap`, `swipe`, `hold`, `two_finger_tap`. Handle all of them or a stroke never ends cleanly. Tapping with two fingers fires `two_finger_tap` (used as undo).
+- Real finger data on the Kobo Aura ONE (Elan panel): reports every 11 ms median, stalls to 150 ms, jumps up to 95 px between reports on fast strokes, hand drift 10 to 40 px from a traced shape. A fast line has few points. Draw raw straight segments live (no smoothing: it waves and gaps), then redo the stroke from its points when the finger lifts.
+- Anti-aliasing: draw the stroke into a white scratch buffer as three whole-stroke passes (radius R+1 gray 0xC8, R+0.5 gray 0x70, R black), then `canvas:blitFrom(scratch, x, y, 0, 0, w, h, canvas.setPixelMultiply)`. Painting rings per sample instead of per pass lets each ring cover earlier black cores and the line turns gray noise.
+- Undo: keep a copy of the canvas per stroke (`bb:copy()`, 2.4 MB each at this size, capped at 8) and blit it back.
+- Disc stamping: one `paintRect` per row beats per-pixel code.
+- Record real input to tune logic: log `{ms, x, y, is_start}` into a `_G` table from the touch handler, read it with `ink eval`, analyse on the Mac, then replay the same points through the widget with `ink eval - < replay.lua`. Draw guide shapes on screen and have the user trace them; synthetic `ink swipe` lines hide every real problem.
+
+## ink eval, reload and test loop gotchas (2026-11-18)
+- `ink eval` code that starts with an assignment (`_G.X = {}`) fails with "'<eof>' expected": start with `local` or `return`.
+- A new plugin needs one `ink restart` before `ink reload NAME DIR` works ("plugin not loaded"). Reload leaves the old widget on screen; close it by flag in the same eval (`for _, w in ipairs(UIManager._window_stack) do if w.widget.is_paint then UIManager:close(w.widget) end end`) and open the new one.
+- `ink tap` right after a swipe or another tap is sometimes dropped: check the state before trusting a tap test, or call the handler through `ink eval`.
+- Do pure logic (stroke cleanup, shape detection, math) on the Mac against a recorded trace; use the tablet only for touch, the panel and how it looks. Chain reload, replay and `ink shot` in one command with no `sleep`: `reload` already returns once painted.
+- `ink shot OUT --max 0` is full size; crop with `sips -c H W --cropOffset Y X`.
