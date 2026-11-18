@@ -16,11 +16,11 @@ Finger paint on KOReader. Main menu, Tools > Paint.
 ## To verify
 - Stroke latency and gaps on fast drags, A2 ghosting, PNG saves, Save/Clear/Erase buttons.
 
-## Stroke cleanup (verified on a recorded trace, 2026-11-18)
-- Live drawing is raw straight segments (no gaps, no waves). 0.35 s after the finger lifts the stroke is redone from its points:
-  - one line within 7% of its length: exactly one straight line, snapped to horizontal or vertical within 5 degrees
-  - only sharp corners (35 degrees or more, at most 9): polyline; a loop that ends near its start is closed
-  - anything else: smooth curve (Catmull-Rom), with turns of 55 degrees or more kept as corners
+## Stroke cleanup (verified on device with the golden tape, 2026-11-18)
+- Live drawing is midpoint curves. 0.35 s after the last lift each stroke is redone from its points:
+  - Shapes on (`shapes.lua`): line, arrow, polyline, triangle, box (rectangle, square when sides match), star-like polygon or ellipse (circle when axes match), drawn exactly; near-axis sides snap within 5 degrees, boxes and ellipses within 8. Corners are sharp turns found on the evenly resampled stroke; a closed stroke without corners is fitted with an ellipse.
+  - Not a shape, Smooth on: Catmull-Rom curve, turns of 55 degrees or more kept as corners. Smooth off: the live midpoint path.
+- Golden tape: `luajit paint/tests/replay-shapes.lua [out.pgm]` replays `paint/tests/shapes-tape.lua` (seeded hand-like traces of the guide shapes, plus real logged freehand strokes) and fails on a wrong kind.
 - Edges are anti-aliased: three gray-to-black disc passes into a scratch buffer, multiplied onto the pre-stroke canvas.
 - Real finger data: events every 11 ms median, stalls to 150 ms, jumps up to 95 px between events; hand drift 10 to 40 px off the intended shape.
 

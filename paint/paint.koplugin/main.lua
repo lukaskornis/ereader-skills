@@ -30,13 +30,14 @@ local GREYS = { 0x00, 0x55, 0x99, 0xCC }
 local GRIDS = { "none", "lines", "checker", "dots", "hex" }
 local GRID_ICONS = { none = "ban", lines = "border-all", checker = "checker", dots = "grid-dots", hex = "hexagon" }
 local GRID_MIN, GRID_MAX, GRID_STEP = 8, 120, 4
-local STRAIGHT_MIN = 14
 -- Fill walls: pixels darker than this, so a stroke's light outer ring is filled over and its darker ring holds.
 local FILL_WALL = 0x80
 local UNDO_DEPTH = 50
 local UNDO_BYTES = 48 * 1024 * 1024
 local NO_GESTURES = {}
-local ICON_DIR = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "icons/"
+local PLUGIN_DIR = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
+local ICON_DIR = PLUGIN_DIR .. "icons/"
+local Shapes = dofile(PLUGIN_DIR .. "shapes.lua")
 local STRIP = { "menu", "undo", "redo", "pen", "fill", "eraser" }
 local STRIP_ICONS = { menu = "menu-2", undo = "arrow-back-up", redo = "arrow-forward-up", pen = "pencil",
     fill = "bucket", eraser = "eraser" }
@@ -226,7 +227,7 @@ end
 
 function PaintWidget:startContact(slot, x, y)
     local c = { pts = { { x = x, y = y } }, px = x, py = y, mx = x, my = y, erase = self.cfg.tool == "eraser",
-        smooth = self.cfg.smooth, size = self:brush(), grey = GREYS[self.cfg.grey] }
+        smooth = self.cfg.smooth, shapes = self.cfg.shapes, size = self:brush(), grey = GREYS[self.cfg.grey] }
     c.step = math.max(1, math.floor(c.size / 4))
     c.ink = function(sx, sy) self:stamp(c, sx, sy, true) end
     self.contacts[slot] = c
@@ -286,42 +287,18 @@ local function turnAngle(a, b, c)
     return math.abs(d) * 180 / math.pi
 end
 
--- Returns the points to draw and whether to join them with a smooth curve. A stroke that is one line within
--- 7% of its length becomes exactly one line (snapped to horizontal or vertical within 5 degrees). A stroke
--- with only sharp corners (35 degrees or more) becomes a polyline. Anything else is a freehand curve.
-function PaintWidget:straighten(pts)
+-- Indices where a freehand stroke turns sharply (55 degrees or more), so the smoothed curve keeps them as corners.
+local function curveCorners(pts)
     local n = #pts
-    if n < 3 then return pts, false end
-    local first, last = pts[1], pts[n]
-    local chord = math.sqrt((last.x - first.x) ^ 2 + (last.y - first.y) ^ 2)
     local path = 0
     for i = 2, n do path = path + math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].y - pts[i - 1].y) ^ 2) end
-    local one = simplify(pts, 1, n, math.max(STRAIGHT_MIN, 0.07 * chord), { first })
-    if #one == 2 then
-        local ax, ay, bx, by = first.x, first.y, last.x, last.y
-        local ang = math.atan2(by - ay, bx - ax) * 180 / math.pi
-        local mx, my = (ax + bx) / 2, (ay + by) / 2
-        if math.abs(ang) < 5 or math.abs(ang) > 175 then ay, by = math.floor(my + 0.5), math.floor(my + 0.5)
-        elseif math.abs(math.abs(ang) - 90) < 5 then ax, bx = math.floor(mx + 0.5), math.floor(mx + 0.5) end
-        return { { x = ax, y = ay }, { x = bx, y = by } }, false
-    end
-    local out = simplify(pts, 1, n, math.max(STRAIGHT_MIN, 0.03 * math.max(chord, path / 2)), { first })
-    local sharp = #out >= 3 and #out <= 9
-    for i = 2, #out - 1 do
-        if turnAngle(out[i - 1], out[i], out[i + 1]) < 35 then sharp = false break end
-    end
-    if sharp then
-        if chord < 0.12 * path then out[#out] = { x = first.x, y = first.y } end
-        return out, false
-    end
-    -- Freehand, but sharp turns still stay corners: the curve is smoothed between them, never across.
     for i = 1, n do pts[i].i = i end
-    local rough = simplify(pts, 1, n, math.max(18, 0.04 * path), { first })
+    local rough = simplify(pts, 1, n, math.max(18, 0.04 * path), { pts[1] })
     local corners = {}
     for i = 2, #rough - 1 do
         if turnAngle(rough[i - 1], rough[i], rough[i + 1]) >= 55 then corners[#corners + 1] = rough[i].i end
     end
-    return pts, true, corners
+    return corners
 end
 
 -- Light 3-point average (ends fixed) then Catmull-Rom through the points, about 2 px per sample.
@@ -365,27 +342,10 @@ local function midpointPath(pts, step, fn)
     quad(mx, my, (mx + last.x) / 2, (my + last.y) / 2, last.x, last.y, step, fn)
 end
 
--- Final ink path: one snapped line, a polyline of sharp corners, or Catmull-Rom between corners; about
--- one sample per 1-2 px.
-function PaintWidget:inkSamples(pts)
-    local smooth, corners
-    pts, smooth, corners = self:straighten(pts)
-    local samples = {}
-    local n = #pts
-    if smooth then
-        local from = 1
-        corners[#corners + 1] = n
-        for _, c in ipairs(corners) do
-            local part = {}
-            for i = from, c do part[#part + 1] = pts[i] end
-            local piece = smoothCurve(part)
-            for k = (from == 1 and 1 or 2), #piece do samples[#samples + 1] = piece[k] end
-            from = c
-        end
-        return samples
-    end
-    samples[1] = pts[1]
-    for i = 1, n - 1 do
+-- Straight segments through clean shape points, about one sample per pixel.
+local function polylineSamples(pts)
+    local samples = { pts[1] }
+    for i = 1, #pts - 1 do
         local p1, p2 = pts[i], pts[i + 1]
         local steps = math.max(1, math.max(math.abs(p2.x - p1.x), math.abs(p2.y - p1.y)))
         for k = 1, steps do
@@ -393,6 +353,35 @@ function PaintWidget:inkSamples(pts)
                                       y = math.floor(p1.y + (p2.y - p1.y) * k / steps + 0.5) }
         end
     end
+    return samples
+end
+
+-- Smoothed freehand path: Catmull-Rom between sharp corners, never across them; about one sample per 1-2 px.
+local function curveSamples(pts)
+    if #pts < 3 then return polylineSamples(pts) end
+    local corners = curveCorners(pts)
+    corners[#corners + 1] = #pts
+    local samples, from = {}, 1
+    for _, c in ipairs(corners) do
+        local part = {}
+        for i = from, c do part[#part + 1] = pts[i] end
+        local piece = smoothCurve(part)
+        for k = (from == 1 and 1 or 2), #piece do samples[#samples + 1] = piece[k] end
+        from = c
+    end
+    return samples
+end
+
+-- The final ink path. Shapes on: a recognized shape is drawn exactly. Anything else: Smooth on gives the
+-- smoothed curve, off the live midpoint path.
+function PaintWidget:inkSamples(c)
+    if not c.erase and c.shapes then
+        local kind, pts = Shapes.recognize(c.pts)
+        if kind then return polylineSamples(pts) end
+    end
+    if not c.erase and c.smooth then return curveSamples(c.pts) end
+    local samples = {}
+    midpointPath(c.pts, c.step, function(x, y) samples[#samples + 1] = { x = x, y = y } end)
     return samples
 end
 
@@ -410,12 +399,7 @@ end
 -- white discs along the live path.
 function PaintWidget:commit(c)
     local R = c.size / 2
-    local samples = {}
-    if c.erase or not c.smooth then
-        midpointPath(c.pts, c.step, function(x, y) samples[#samples + 1] = { x = x, y = y } end)
-    else
-        samples = self:inkSamples(c.pts)
-    end
+    local samples = self:inkSamples(c)
     local box = { x1 = c.box.x1, y1 = c.box.y1, x2 = c.box.x2, y2 = c.box.y2 }
     for _, p in ipairs(samples) do grow(box, p.x, p.y, p.x + 1, p.y + 1) end
     local pad = math.ceil(R) + 3
