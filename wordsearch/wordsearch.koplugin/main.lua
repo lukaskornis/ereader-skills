@@ -748,10 +748,10 @@ function WordSearchWidget:onStrokeEnd(pos)
     if pos then s.ex, s.ey = self:toCells(pos) end
     self.stroke = nil
     local boxes = {}
-    local w = s.ex and Logic.snap(self.game, s.sx, s.sy, s.ex, s.ey)
+    if s.ex then s.pts[#s.pts + 1] = { s.ex, s.ey } end
+    local w = s.ex and Logic.snap(self.game, s.pts)
     local box = s.box
     if w then
-        if s.ex then s.pts[#s.pts + 1] = { s.ex, s.ey } end
         w.path = Logic.fitStroke(s.pts, w)
         self:found(w)
         local L = self.layout

@@ -75,8 +75,62 @@ local function tryPlace(cells, n, word, dirs, rnd)
     end
 end
 
--- Every place word reads out of cells (nil cells never match), along any of the eight lines. A
--- palindrome reads both ways along the same cells, so only half the lines count for it.
+-- Bent words are a chain of runs: the first holds 2..len-2 letters so the word must turn, each later
+-- run adds 2 or more and never leaves a single letter, and each turn takes a new direction that is
+-- not straight back. The first run uses first_dirs (easy words read like a book at the start).
+local function tryPlaceSnake(cells, n, word, first_dirs, all, rnd)
+    local len = #word
+    for _ = 1, PLACE_TRIES do
+        local r, c = rnd(n), rnd(n)
+        local i = (r - 1) * n + c
+        local fits = not cells[i] or cells[i] == word:sub(1, 1)
+        local path, taken = { r, c }, { [i] = true }
+        local placed, pr, pc = 1, nil, nil
+        while fits and placed < len do
+            local d, run
+            if not pr then
+                d, run = first_dirs[rnd(#first_dirs)], rnd(len - 3)
+            else
+                local options = {}
+                for _, o in ipairs(all) do
+                    if not (o[1] == pr and o[2] == pc) and not (o[1] == -pr and o[2] == -pc) then
+                        options[#options + 1] = o
+                    end
+                end
+                local rem = len - placed
+                d, run = options[rnd(#options)], 1 + rnd(rem - 1)
+                if rem - run == 1 then run = rem end
+            end
+            pr, pc = d[1], d[2]
+            for _ = 1, run do
+                r, c = r + pr, c + pc
+                i = (r - 1) * n + c
+                placed = placed + 1
+                local cell = cells[i]
+                if r < 1 or r > n or c < 1 or c > n or taken[i] or (cell and cell ~= word:sub(placed, placed)) then
+                    fits = false
+                    break
+                end
+                taken[i] = true
+                path[#path + 1], path[#path + 2] = r, c
+            end
+        end
+        if fits then
+            for k = 1, len do
+                cells[(path[2 * k - 1] - 1) * n + path[2 * k]] = word:sub(k, k)
+            end
+            return { w = word, r1 = path[1], c1 = path[2], r2 = r, c2 = c, cells = path, found = false }
+        end
+    end
+end
+
+local function place(cells, n, word, dirs, all, rnd, bends)
+    if bends and #word >= 4 then return tryPlaceSnake(cells, n, word, dirs, all, rnd) end
+    return tryPlace(cells, n, word, dirs, rnd)
+end
+
+-- Every place word reads out of cells (nil cells never match), along any of the eight lines, as lists
+-- of cell indexes. A palindrome reads both ways along the same cells, so only half the lines count.
 local function occurrences(cells, n, word)
     local len, first = #word, word:sub(1, 1)
     local dirs = word == word:reverse() and { ALL[1], ALL[2], ALL[5], ALL[7] } or ALL
@@ -91,7 +145,11 @@ local function occurrences(cells, n, word)
                         while k <= len and cells[(r + d[1] * (k - 1) - 1) * n + c + d[2] * (k - 1)] == word:sub(k, k) do
                             k = k + 1
                         end
-                        if k > len then found[#found + 1] = { r, c, d[1], d[2] } end
+                        if k > len then
+                            local at = {}
+                            for j = 0, len - 1 do at[j + 1] = (r + d[1] * j - 1) * n + c + d[2] * j end
+                            found[#found + 1] = at
+                        end
                     end
                 end
             end
@@ -100,16 +158,54 @@ local function occurrences(cells, n, word)
     return found
 end
 
-local function anyRepeat(cells, n, words)
+-- Up to two readings of word along any path of neighbouring cells (steps from walk) that never reuses
+-- a cell, as lists of cell indexes. A palindrome's reverse path is the same reading, counted once.
+local function pathReadings(cells, n, word, walk)
+    local len = #word
+    local palindrome = word == word:reverse()
+    local found, path, on_path = {}, {}, {}
+    local function step(r, c, k)
+        local i = (r - 1) * n + c
+        path[k] = i
+        if k == len then
+            if not palindrome or path[1] < path[len] then
+                local at = {}
+                for j = 1, len do at[j] = path[j] end
+                found[#found + 1] = at
+            end
+            return
+        end
+        on_path[i] = true
+        local want = word:sub(k + 1, k + 1)
+        for _, d in ipairs(walk) do
+            if #found >= 2 then break end
+            local r2, c2 = r + d[1], c + d[2]
+            local j = (r2 - 1) * n + c2
+            if r2 >= 1 and r2 <= n and c2 >= 1 and c2 <= n and not on_path[j] and cells[j] == want then
+                step(r2, c2, k + 1)
+            end
+        end
+        on_path[i] = nil
+    end
+    local first = word:sub(1, 1)
+    for i = 1, n * n do
+        if #found >= 2 then break end
+        if cells[i] == first then step(math.floor((i - 1) / n) + 1, (i - 1) % n + 1, 1) end
+    end
+    return found
+end
+
+-- walk: the neighbour steps of a bends game, where any path counts; nil for straight lines only.
+local function anyRepeat(cells, n, words, walk)
     for _, w in ipairs(words) do
-        local occ = occurrences(cells, n, w.w)
+        local occ = walk and pathReadings(cells, n, w.w, walk) or occurrences(cells, n, w.w)
         if #occ > 1 then return w, occ end
     end
 end
 
 -- Starts of listed words written into free lines, so the eye catches on near misses. Each is dropped
 -- again if it completes a second copy of any listed word.
-local function placeDecoys(cells, n, words, dirs, rnd)
+local function placeDecoys(cells, n, words, dirs, rnd, bends)
     local long = {}
     for _, w in ipairs(words) do
         if #w.w >= 4 then long[#long + 1] = w.w end
@@ -120,7 +216,7 @@ local function placeDecoys(cells, n, words, dirs, rnd)
         local part = word:sub(1, math.min(#word - 1, 2 + rnd(3)))
         local before = {}
         for k, v in pairs(cells) do before[k] = v end
-        if tryPlace(cells, n, part, dirs, rnd) and anyRepeat(cells, n, words) then
+        if place(cells, n, part, dirs, dirs, rnd, bends) and anyRepeat(cells, n, words, bends and dirs) then
             for k in pairs(cells) do cells[k] = before[k] end
         end
     end
@@ -128,23 +224,27 @@ end
 
 -- Places word and adds it to hidden (every word on the board), or undoes it when it would make some
 -- hidden word read twice: a word inside another (RED in REDWOOD), or one crossing into a copy.
-local function placeUnique(cells, n, word, dirs, all, rnd, hidden)
+-- Any path counts in a bends game, so a spot often makes a repeat; other spots are worth a few tries.
+local BEND_SPOTS = 20
+
+local function placeUnique(cells, n, word, dirs, all, rnd, hidden, bends)
     local before = {}
     for i, v in pairs(cells) do before[i] = v end
-    -- A crowded board may have no room in the preferred directions; any direction beats a missing word.
-    local placed = tryPlace(cells, n, word, dirs, rnd) or (dirs ~= all and tryPlace(cells, n, word, all, rnd))
-    if not placed then return nil end
-    hidden[#hidden + 1] = placed
-    if anyRepeat(cells, n, hidden) then
+    for _ = 1, bends and BEND_SPOTS or 1 do
+        -- A crowded board may have no room in the preferred directions; any direction beats a missing word.
+        local placed = place(cells, n, word, dirs, all, rnd, bends)
+            or (dirs ~= all and place(cells, n, word, all, all, rnd, bends))
+        if not placed then return nil end
+        hidden[#hidden + 1] = placed
+        if not anyRepeat(cells, n, hidden, bends and all) then return placed end
         hidden[#hidden] = nil
         for i in pairs(cells) do cells[i] = before[i] end
-        return nil
     end
-    return placed
 end
 
--- Returns a game table, plain data only so it can be saved in KOReader's settings as is.
-function Logic.generate(themes, size_key, diagonals, seed, avoid_theme)
+-- Returns a game table, plain data only so it can be saved in KOReader's settings as is. With bends,
+-- words of 4+ letters bend and no word reads twice along any path, bent or straight.
+function Logic.generate(themes, size_key, diagonals, seed, avoid_theme, bends)
     local size = Logic.size(size_key)
     local n = size.n
     local rnd = Logic.rng(seed)
@@ -170,7 +270,7 @@ function Logic.generate(themes, size_key, diagonals, seed, avoid_theme)
     for k, w in ipairs(candidates) do
         if #words >= size.words then break end
         local dirs = k > size.words and all or k >= first_easy and EASY or hard
-        local placed = placeUnique(cells, n, w, dirs, all, rnd, hidden)
+        local placed = placeUnique(cells, n, w, dirs, all, rnd, hidden, bends)
         if placed then
             words[#words + 1] = placed
             used[w] = true
@@ -181,9 +281,9 @@ function Logic.generate(themes, size_key, diagonals, seed, avoid_theme)
     local bonus = {}
     for _, w in ipairs(candidates) do
         if #bonus >= Logic.BONUS then break end
-        if not used[w] then bonus[#bonus + 1] = placeUnique(cells, n, w, all, all, rnd, hidden) end
+        if not used[w] then bonus[#bonus + 1] = placeUnique(cells, n, w, all, all, rnd, hidden, bends) end
     end
-    placeDecoys(cells, n, hidden, all, rnd)
+    placeDecoys(cells, n, hidden, all, rnd, bends)
 
     local letters = {}
     for i = 1, n * n do
@@ -193,12 +293,11 @@ function Logic.generate(themes, size_key, diagonals, seed, avoid_theme)
     -- Filler can spell a listed word a second time; the fixed cells never do, so a copy always holds
     -- a filler cell to change.
     while true do
-        local w, occ = anyRepeat(letters, n, hidden)
+        local w, occ = anyRepeat(letters, n, hidden, bends and all)
         if not w then break end
         local spot
         for _, o in ipairs(occ) do
-            for k = 0, #w.w - 1 do
-                local i = (o[1] + o[3] * k - 1) * n + o[2] + o[4] * k
+            for _, i in ipairs(o) do
                 if not cells[i] then spot = i break end
             end
             if spot then break end
@@ -207,7 +306,7 @@ function Logic.generate(themes, size_key, diagonals, seed, avoid_theme)
         letters[spot] = FILL:sub(k, k)
     end
     return {
-        size = size_key, n = n, theme = theme.name, diagonals = diagonals and true or false,
+        size = size_key, n = n, theme = theme.name, diagonals = diagonals and true or false, bends = bends and true or false,
         letters = table.concat(letters), words = words, bonus = bonus, elapsed = 0, done = false, seed = seed,
     }
 end
@@ -229,20 +328,75 @@ local function dist(x1, y1, x2, y2)
     return math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2)
 end
 
--- The unfound word, listed or bonus, whose ends best match a stroke from (sx, sy) to (ex, ey), in
--- cell units, either way round. A stroke may start or stop a cell or two off the ends; longer words
--- forgive more. Returns the word and whether it is a bonus word.
-function Logic.snap(game, sx, sy, ex, ey)
+-- The cells of word w as a flat list r1, c1, r2, c2, ...: its own path when it bends, else the straight
+-- line between its ends (also for saves from before bending words).
+function Logic.cells(w)
+    if w.cells then return w.cells end
+    local dr, dc = w.r2 - w.r1, w.c2 - w.c1
+    local steps = math.max(math.abs(dr), math.abs(dc))
+    local out = {}
+    for k = 0, steps do
+        out[#out + 1], out[#out + 2] = w.r1 + k * dr / steps, w.c1 + k * dc / steps
+    end
+    return out
+end
+
+-- Corner cells of a bent word, in cell units, in reading order: where its path changes direction.
+local function corners(w)
+    local p, out = w.cells, {}
+    for k = 3, #p - 3, 2 do
+        if p[k] - p[k - 2] ~= p[k + 2] - p[k] or p[k + 1] - p[k - 1] ~= p[k + 3] - p[k + 1] then
+            out[#out + 1] = { p[k + 1] - 0.5, p[k] - 0.5 }
+        end
+    end
+    return out
+end
+
+local function segmentDist(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = len2 > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) or 0
+    return dist(px, py, ax + dx * t, ay + dy * t)
+end
+
+-- How close, in cells, a stroke must pass to each corner of a bent word.
+Logic.CORNER_REACH = 0.7
+
+-- Whether the stroke passes every corner of w in order; backward when drawn from the word's far end.
+local function followsCorners(w, pts, backward)
+    local cs = corners(w)
+    local seg = 1
+    for j = 1, #cs do
+        local cx, cy = cs[backward and #cs - j + 1 or j][1], cs[backward and #cs - j + 1 or j][2]
+        while seg < #pts and segmentDist(cx, cy, pts[seg][1], pts[seg][2], pts[seg + 1][1], pts[seg + 1][2])
+            > Logic.CORNER_REACH do
+            seg = seg + 1
+        end
+        if seg >= #pts then return false end
+    end
+    return true
+end
+
+-- The unfound word, listed or bonus, whose ends best match a stroke (points in cell units, in drawing
+-- order), either way round. A stroke may start or stop a cell or two off the ends; longer words
+-- forgive more. A bent word also needs the stroke to pass its corners. Returns the word and whether
+-- it is a bonus word.
+function Logic.snap(game, pts)
+    local m = #pts
+    if m < 2 then return nil end
+    local sx, sy, ex, ey = pts[1][1], pts[1][2], pts[m][1], pts[m][2]
     if dist(sx, sy, ex, ey) < 0.6 then return nil end
     local best, best_score, best_bonus
     for pass, list in ipairs({ game.words, game.bonus or {} }) do
         for _, w in ipairs(list) do
             if not w.found then
                 local ax, ay, bx, by = w.c1 - 0.5, w.r1 - 0.5, w.c2 - 0.5, w.r2 - 0.5
-                local score = math.min(dist(sx, sy, ax, ay) + dist(ex, ey, bx, by),
-                    dist(sx, sy, bx, by) + dist(ex, ey, ax, ay))
+                local forward = dist(sx, sy, ax, ay) + dist(ex, ey, bx, by)
+                local backward = dist(sx, sy, bx, by) + dist(ex, ey, ax, ay)
+                local score = math.min(forward, backward)
                 local limit = math.max(1.6, 0.3 * #w.w)
-                if score <= limit and (not best_score or score < best_score) then
+                if score <= limit and (not best_score or score < best_score)
+                    and (not w.cells or followsCorners(w, pts, backward < forward)) then
                     best, best_score, best_bonus = w, score, pass == 2
                 end
             end
@@ -307,8 +461,20 @@ function Logic.fitStroke(pts, w)
 end
 
 -- Points of a found word's line in cell units, from just before its first letter to just after its
--- last; follows the saved stroke shape when there is one, else a straight line.
+-- last; a bent word's corners, else the saved stroke shape when there is one, else a straight line.
 function Logic.strokePoints(w, over)
+    if w.cells then
+        local p = w.cells
+        local pts = { { p[2] - 0.5, p[1] - 0.5 } }
+        for _, c in ipairs(corners(w)) do pts[#pts + 1] = c end
+        pts[#pts + 1] = { p[#p] - 0.5, p[#p - 1] - 0.5 }
+        local k = #p
+        local fx, fy, lx, ly = p[4] - p[2], p[3] - p[1], p[k] - p[k - 2], p[k - 1] - p[k - 3]
+        local fl, ll = math.sqrt(fx * fx + fy * fy), math.sqrt(lx * lx + ly * ly)
+        pts[1][1], pts[1][2] = pts[1][1] - fx / fl * over, pts[1][2] - fy / fl * over
+        pts[#pts][1], pts[#pts][2] = pts[#pts][1] + lx / ll * over, pts[#pts][2] + ly / ll * over
+        return pts
+    end
     local ax, ay, bx, by = w.c1 - 0.5, w.r1 - 0.5, w.c2 - 0.5, w.r2 - 0.5
     local dx, dy = bx - ax, by - ay
     local len = math.sqrt(dx * dx + dy * dy)
