@@ -11,6 +11,7 @@
   class="icon icon-tabler icons-tabler-outline icon-tabler-maze"
 >
   <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-  <path d="M4 4h16v16h-16z" />
-  <path d="M8 20v-4h4v-4h-4v-4h8v8" />
+  <circle cx="12" cy="12" r="9" />
+  <circle cx="12" cy="12" r="5" />
+  <path d="M12 3v4M12 12h.01M17 12h4" />
 </svg>
