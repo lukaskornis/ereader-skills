@@ -227,6 +227,16 @@ function WordSearchWidget:lineBox(r1, c1, r2, c2)
     }
 end
 
+function WordSearchWidget:wordBox(w)
+    local p = Logic.cells(w)
+    local r1, c1, r2, c2 = p[1], p[2], p[1], p[2]
+    for k = 3, #p, 2 do
+        r1, r2 = math.min(r1, p[k]), math.max(r2, p[k])
+        c1, c2 = math.min(c1, p[k + 1]), math.max(c2, p[k + 1])
+    end
+    return self:lineBox(r1, c1, r2, c2)
+end
+
 function WordSearchWidget:hit(x, y, w, h, fn)
     self.hits[#self.hits + 1] = { x = x, y = y, w = w, h = h, fn = fn }
 end
@@ -382,10 +392,8 @@ function WordSearchWidget:paintHome(bb)
         local found = {}
         for _, w in ipairs(g.words) do
             if w.found then
-                local steps = math.max(math.abs(w.r2 - w.r1), math.abs(w.c2 - w.c1))
-                for k = 0, steps do
-                    found[(w.r1 + k * (w.r2 - w.r1) / steps) * 100 + w.c1 + k * (w.c2 - w.c1) / steps] = true
-                end
+                local p = Logic.cells(w)
+                for k = 1, #p, 2 do found[p[k] * 100 + p[k + 1]] = true end
             end
         end
         miniGrid(bb, m + pad, y + pad, thumb, g.n, function(rr, cc) return found[rr * 100 + cc] end)
@@ -414,6 +422,7 @@ function WordSearchWidget:paintHome(bb)
 
     local rows = {
         { key = "diagonals", label = _("Diagonal words"), default = true },
+        { key = "bends", label = _("Bending words"), default = false },
         { key = "show_left", label = _("Show progress"), default = true },
         { key = "hide_words", label = _("Hide word list"), default = false },
     }
@@ -613,7 +622,8 @@ end
 
 function WordSearchWidget:newGame(size_key)
     local last = self.game and self.game.theme
-    self.game = Logic.generate(THEMES, size_key, setting("diagonals", true), os.time(), last)
+    self.game = Logic.generate(THEMES, size_key, setting("diagonals", true), os.time(), last,
+        setting("bends", false))
     self:save()
     self:startGame()
 end
@@ -752,10 +762,10 @@ function WordSearchWidget:onStrokeEnd(pos)
     local w = s.ex and Logic.snap(self.game, s.pts)
     local box = s.box
     if w then
-        w.path = Logic.fitStroke(s.pts, w)
+        if not w.cells then w.path = Logic.fitStroke(s.pts, w) end
         self:found(w)
         local L = self.layout
-        local wb = self:lineBox(w.r1, w.c1, w.r2, w.c2)
+        local wb = self:wordBox(w)
         box = box and box:combine(wb) or wb
         if self.game.done then
             UIManager:setDirty(self, "ui")
