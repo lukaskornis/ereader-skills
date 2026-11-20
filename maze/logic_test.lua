@@ -31,7 +31,7 @@ local function cellCenter(g, cell)
     return cx + 0.5, (cell - cx) / g.cols + 0.5
 end
 
--- Perfect maze: every cell reachable, exactly cells - 1 passages, goal reachable. Deterministic.
+-- Every cell reachable, a tree of passages plus one loop per plaza, goal reachable. Deterministic.
 for _, size in ipairs(Logic.SIZES) do
     for _, aspect in ipairs({ 1.0, 1.33, 1.5 }) do
         for seed = 1, 25 do
@@ -42,7 +42,7 @@ for _, size in ipairs(Logic.SIZES) do
             for _, v in ipairs(g.openH) do if v then passages = passages + 1 end end
             for _, v in ipairs(g.openV) do if v then passages = passages + 1 end end
             check(reached == cells, size.key .. " seed " .. seed .. ": every cell reachable")
-            check(passages == cells - 1, size.key .. " seed " .. seed .. ": exactly one route between cells")
+            check(passages == cells - 1 + g.plazas, size.key .. " seed " .. seed .. ": no loops except inside plazas")
             check(path ~= nil, size.key .. " seed " .. seed .. ": goal reachable")
             local again = Logic.generate(size.key, aspect, seed)
             local same = true
@@ -142,7 +142,7 @@ do
     check(Logic.begin(g, x, y, 0.3, 0.5) == "rewind", "touching the trail rewinds")
     check(g.n < full and g.r.erased, "the trail is shorter and the erase is reported")
     local far = Logic.begin(g, g.cols - 0.5, g.rows - 0.5, 0.3, 0.5)
-    check(far == nil, "touching far from the trail does nothing")
+    check(far == "head", "touching far from the trail drives the pen like a joystick")
 end
 
 -- Walls clamp per axis: pushing a finger diagonally into a wall slides along it.

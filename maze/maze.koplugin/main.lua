@@ -321,7 +321,7 @@ end
 
 function MazeWidget:previewMaze(size)
     self.previews = self.previews or {}
-    if not self.previews[size.key] then self.previews[size.key] = Logic.generate(size.key, 1, 7) end
+    if not self.previews[size.key] then self.previews[size.key] = Logic.generate(size.key, 1, 7, 1) end
     return self.previews[size.key]
 end
 
