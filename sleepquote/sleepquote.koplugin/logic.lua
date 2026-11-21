@@ -4,15 +4,10 @@ Books come in recency order (current book first, then recently read ones).
 ]]
 local M = {}
 
-M.MAX_CHARS = 420
-
 function M.clean(text)
     if type(text) ~= "string" then return nil end
     local s = text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
     if s == "" then return nil end
-    if #s > M.MAX_CHARS then
-        s = s:sub(1, M.MAX_CHARS):gsub("[\192-\255][\128-\191]*$", ""):gsub("%s+%S*$", "") .. "…"
-    end
     return s
 end
 

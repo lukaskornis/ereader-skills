@@ -22,7 +22,7 @@ space to the others. Works on any KOReader device; the battery hides itself wher
 - Portrait forced like KOReader's image modes; honours the "gesture" unlock.
 - Books, newest first: the open book (live `ui.annotation.annotations`), then `lastfile` and the
   read history (up to 30 sidecars). Highlights are annotations with a `drawer`; bookmarks and page
-  marks are skipped. Text is whitespace-collapsed and cut at 420 characters on a word.
+  marks are skipped. Text is whitespace-collapsed and always shown whole: a long quote shrinks the picture, then drops it, then takes a smaller font.
 - `logic.lua` (pure, tested with `luajit sleepquote/logic_test.lua`) picks without randomness: the
   r-th book with highlights weighs 1/r, split evenly over its highlights. Each sleep every highlight
   earns its share as credit; the one with the most is shown and pays 1 (smooth weighted round

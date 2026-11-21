@@ -90,7 +90,7 @@ assert(#run(library({ 1 }), 3) == 3, "single highlight must still show")
 -- Cleaning: whitespace collapsed, long text cut on a word with an ellipsis, empty dropped.
 assert(L.clean("  a\n\n b\t c ") == "a b c")
 assert(L.clean(" \n ") == nil)
-local long = L.clean(string.rep("word ", 200))
-assert(#long <= L.MAX_CHARS + 3 and long:sub(-3) == "…" and long:sub(-4, -4) == "d")
+-- Long highlights stay whole: the screen shrinks the picture and font instead (owner, 2026-11-21).
+assert(#L.clean(string.rep("word ", 200)) == 999)
 
 print("sleepquote logic ok")

@@ -109,8 +109,8 @@ end
 
 -- Largest quote size from 3.6% down to 1.8% of the screen height whose quote and title fit band_h.
 -- Returns nil when even the smallest does not fit.
-local function fitQuote(text, box_w, band_h, title_h, h)
-    for px = h * 0.036, h * 0.018, -h * 0.002 do
+local function fitQuote(text, box_w, band_h, title_h, h, min_px)
+    for px = h * 0.036, min_px or h * 0.018, -h * 0.001 do
         local box = TextBoxWidget:new{
             text = "\u{201C}" .. text .. "\u{201D}",
             face = face("NotoSerif-Italic.ttf", px),
@@ -193,9 +193,9 @@ function SleepQuoteWidget:paintBody(bb, x, y, w, h)
     end
 
     if self.quote then
-        local band_top, band_h = math.floor(h * 0.1), math.floor(h * 0.8)
-        qbox = fitQuote(self.quote.text, box_w, band_h, title_block, h)
-            or fitQuote(Logic.clean(self.quote.text:sub(1, 200)), box_w, band_h, title_block, h)
+        -- Whole quote always: a long one gets the full height and, last, a smaller font.
+        local band_top, band_h = math.floor(h * 0.06), math.floor(h * 0.88)
+        qbox = fitQuote(self.quote.text, box_w, band_h, title_block, h, h * 0.01)
         if qbox then self:paintQuote(bb, x, y + band_top, band_h, qbox, tface, tpx, title_gap, box_w) end
     end
 end
