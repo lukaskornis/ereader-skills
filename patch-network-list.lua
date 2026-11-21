@@ -7,10 +7,14 @@
 -- When not associated, the saved networks are handed to wpa_supplicant (which associates by itself) and the
 -- connection is finished from the socket's events, so nothing waits on the UI thread either.
 -- A long press with Wi-Fi off takes patch-fast-wifi's quick path and opens this list at the same time.
+-- Holding a known network in the list offers Forget: KOReader's saved entry, wpa_supplicant's runtime entry and
+-- the Nickel wpa_supplicant.conf block all go, so it does not come back on the next Wi-Fi on.
 local Device = require("device")
 if not Device:isKobo() or not Device:hasWifiToggle() then return end
 
 local BD = require("ui/bidi")
+local ConfirmBox = require("ui/widget/confirmbox")
+local GestureRange = require("ui/gesturerange")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
@@ -28,6 +32,7 @@ local TICK_S = 0.5
 local SCAN_S = 6
 local LISTEN_S = 20
 local FAST_WIFI_SCRIPT = "/tmp/fast-wifi.sh"
+local NICKEL_CONFS = { "/mnt/onboard/.kobo/wpa_supplicant.conf", "/etc/wpa_supplicant/wpa_supplicant.conf" }
 
 local stock_reconnect = NetworkMgr.reconnectOrShowNetworkMenu
 local prev_turn_on = NetworkMgr.turnOnWifi
@@ -76,6 +81,7 @@ local function addConfigured(state, wcli)
         if ssid and ssid ~= "" then
             local entry = entryFor(state, ssid)
             entry.flags = entry.flags or "[WPA2-PSK]"
+            entry.configured = true
         end
     end
     return configured or {}
@@ -218,6 +224,96 @@ local function listen(state)
     return state.changed
 end
 
+-- Drops every network={} block whose ssid is the given one, quoted or hex; written through a temp file.
+local function removeFromConf(path, ssid)
+    local f = io.open(path, "r")
+    if not f then return end
+    local text = f:read("*a")
+    f:close()
+    local quoted, hex = "\"" .. ssid .. "\"", bin_to_hex(ssid):lower()
+    local out, block, removed = {}, nil, 0
+    for line in text:gmatch("([^\n]*)\n?") do
+        if line:match("^%s*network={") then
+            block = { line }
+        elseif block then
+            table.insert(block, line)
+            local value = line:match("^%s*ssid=(.*)$")
+            if value and (value == quoted or value:lower() == hex) then block.match = true end
+            if line:match("^%s*}") then
+                if block.match then
+                    removed = removed + 1
+                else
+                    for _, l in ipairs(block) do table.insert(out, l) end
+                end
+                block = nil
+            end
+        else
+            table.insert(out, line)
+        end
+    end
+    if removed == 0 then return end
+    local tmp = path .. ".tmp"
+    local w = io.open(tmp, "w")
+    if not w then return end
+    w:write((table.concat(out, "\n"):gsub("\n+$", "")) .. "\n")
+    w:close()
+    os.rename(tmp, path)
+    logger.info("network-list: forgot", ssid, "in", path)
+end
+
+local function forget(item, state)
+    local ssid = item.info.ssid
+    if item.info.connected then item:disconnect() end
+    NetworkMgr:deleteNetwork(item.info)
+    for _, path in ipairs(NICKEL_CONFS) do removeFromConf(path, ssid) end
+    local wcli = newClient()
+    if wcli then
+        pcall(function()
+            for _, nw in ipairs(wcli:listNetworks() or {}) do
+                if nw.ssid and decodeSSID(nw.ssid) == ssid then wcli:removeNetwork(nw.id) end
+            end
+        end)
+        wcli:close()
+    end
+    for i, entry in ipairs(state.list) do
+        if entry.ssid == ssid then table.remove(state.list, i) break end
+    end
+    state.by_ssid[ssid] = nil
+    repaint(state)
+end
+
+-- NetworkItem is local to networksetting.lua; NetworkSetting:init holds it as an upvalue.
+local function networkItemClass(NetworkSetting)
+    for i = 1, math.huge do
+        local name, value = debug.getupvalue(NetworkSetting.init, i)
+        if not name then return nil end
+        if name == "NetworkItem" then return value end
+    end
+end
+
+local function addForgetOnHold(NetworkSetting)
+    local NetworkItem = networkItemClass(NetworkSetting)
+    if not NetworkItem or NetworkItem.onHoldForget then return end
+    local stock_init = NetworkItem.init
+    NetworkItem.init = function(item)
+        stock_init(item)
+        local info = item.info
+        if info.password or info.psk or info.configured then
+            item.ges_events.HoldForget = { GestureRange:new{ ges = "hold", range = item.dimen } }
+        end
+    end
+    NetworkItem.onHoldForget = function(item)
+        if not open_list then return true end
+        local state = open_list
+        UIManager:show(ConfirmBox:new{
+            text = T(_("Forget %1?"), BD.wrap(item.display_ssid)),
+            ok_text = _("Forget"),
+            ok_callback = function() forget(item, state) end,
+        })
+        return true
+    end
+end
+
 local function showList(mgr, opts)
     if open_list then
         -- A second caller (fast-wifi's fallback to stock) reuses the open list and may take over connecting.
@@ -238,7 +334,9 @@ local function showList(mgr, opts)
     addSaved(state)
     local curr = mgr:getCurrentNetwork()
     if curr then setCurrent(state, curr.ssid, curr.id) end
-    local widget = require("ui/widget/networksetting"):new{ network_list = state.list }
+    local NetworkSetting = require("ui/widget/networksetting")
+    addForgetOnHold(NetworkSetting)
+    local widget = NetworkSetting:new{ network_list = state.list }
     widget.connect_callback = opts.callback
     state.widget = widget
     local stock_close = widget.onCloseWidget
