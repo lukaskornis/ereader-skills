@@ -12,7 +12,7 @@ local time = require("ui/time")
 local _ = require("gettext")
 
 local EAGER = {
-    shelf = true, claudechat = true, wordsearch = true, typewriter = true, SSH = true,
+    shelf = true, claudechat = true, wordsearch = true, typewriter = true, sleepquote = true, SSH = true,
     statistics = true, autosuspend = true, autostandby = true, gestures = true,
 }
 
