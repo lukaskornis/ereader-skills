@@ -1,6 +1,6 @@
 # koboot: boot the Kobo straight into KOReader
 
-After every boot, Nickel comes up as usual, then a white band says "Starting KOReader / Tap to stay in Nickel" for 3 s. A tap keeps Nickel; no tap launches KOReader through KFMon, exactly as a tap on `koreader.png` would. Exiting KOReader brings Nickel back (`reboot_on_exit=false` in `.adds/kfmon/config/koreader.ini`).
+After every boot, Nickel comes up as usual, then a white band says "Starting KOReader / Tap to stay in Nickel" for 2 s. A tap keeps Nickel; no tap launches KOReader through KFMon, exactly as a tap on `koreader.png` would. Exiting KOReader brings Nickel back (`reboot_on_exit=false` in `.adds/kfmon/config/koreader.ini`).
 
 Built for the Aura ONE (1404 px wide band), firmware 4.38.23171, KFMon 1.4.6, NickelMenu. Tested on the Aura ONE only; other models need the band width changed.
 
@@ -34,7 +34,7 @@ SSH is root with a writable rootfs, so no KoboRoot.tgz is needed.
 ## koboot.sh flow
 1. `SKIP` exists → log, stop.
 2. `crashes` ≥ 2 → band "KOReader autostart paused", stop.
-3. Wait for the `nickel` process, then for Nickel to open `KoboReader.sqlite` (its last step before the home screen), then 4 s.
+3. Wait for the `nickel` process, then for Nickel to open `KoboReader.sqlite`, then for Nickel to kill its boot spinner (`/etc/init.d/on-animator.sh`, pickel every 250 ms: gone = home screen up; 20 s cap), then for KFMon to list the `koreader.png` watch (15 s cap). The old fixed 4 s once still found no watch, and launching before the spinner died left it drawing dots over KOReader; the script also kills it right before the launch.
 4. KOReader already running → stop.
 5. Band, `tap-wait.lua 3000`. Touch → band "Staying in Nickel" (it stays until Nickel repaints that area), stop.
 6. `crashes` += 1, sync, IPC start. Once KOReader has stayed up 30 s, `crashes` is deleted.
@@ -47,7 +47,7 @@ So a KOReader that crashes or reboots the device during start is tried twice, th
 - Log: `.adds/koboot/koboot.log`, uptime-stamped, last 200 lines.
 
 ## Measured (2026-11-16, first boot)
-Uptime: script start 6.1 s, Nickel process 6.2 s, Nickel DB open 11.7 s, KOReader started 19.0 s (4 s settle + 3 s tap window), clean run 51 s. SSH back about 49 s after the reboot command.
+Uptime: script start 6.1 s, Nickel process 6.2 s, Nickel DB open 11.7 s, KOReader started 19.0 s (4 s settle + 3 s tap window). 2026-11-21 with the ready signals: DB open 11.8 s, spinner gone 14.8 s, KFMon ready 15.1 s, KOReader started 17.4 s (2 s tap window), clean run 51 s. SSH back about 49 s after the reboot command.
 
 ## Verified
 - 2026-11-16: rule matches (`udevadm test /block/mmcblk0`), launcher returns in 10 ms and runs once per boot, full boot into KOReader with Nickel's env (`KO_DONT_GRAB_INPUT`, `NICKEL_HOME`), clean-run reset, SKIP path, crash-guard path, toggle script, tap-wait timeout with grab.

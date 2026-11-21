@@ -5,8 +5,7 @@ KO=/mnt/onboard/.adds/koreader
 KFMON_IPC=/usr/local/kfmon/bin/kfmon-ipc
 LOG="$DIR/koboot.log"
 CRASHES="$DIR/crashes"
-CANCEL_MS=3000
-SETTLE_S=4
+CANCEL_MS=2000
 
 log() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> "$LOG"; }
 # A white band across the middle of Nickel's screen: bold title, smaller line under it.
@@ -50,7 +49,29 @@ until ls -l "/proc/$(pidof -s nickel)/fd" 2>/dev/null | grep -q KoboReader.sqlit
 	usleep 500000
 done
 log "nickel db open"
-sleep $SETTLE_S
+
+# Nickel kills its boot spinner (on-animator.sh, pickel every 250 ms) once its home screen is up: that is the
+# ready signal. Launching before it left the spinner drawing over KOReader and burning battery.
+i=0
+while pgrep -f /etc/init.d/on-animator.sh >/dev/null; do
+	i=$((i + 1))
+	[ $i -gt 80 ] && { log "boot spinner still up after 20 s"; break; }
+	usleep 250000
+done
+log "nickel home up"
+
+# KFMon lists the koreader.png watch once it has set it up after Nickel's start: the launch needs exactly that.
+# A fixed 4 s here once still found no watch.
+kfmon_watch() { printf 'list\n' | "$KFMON_IPC" 2>/dev/null | grep ':koreader.png:' | cut -d: -f1; }
+i=0
+watch=$(kfmon_watch)
+until [ -n "$watch" ]; do
+	i=$((i + 1))
+	[ $i -gt 60 ] && break
+	usleep 250000
+	watch=$(kfmon_watch)
+done
+log "kfmon ready: watch ${watch:-none}"
 
 if pgrep -f reader.lua >/dev/null; then
 	log "KOReader already running"
@@ -65,13 +86,15 @@ if ./luajit "$DIR/tap-wait.lua" $CANCEL_MS; then
 	exit 0
 fi
 
-watch=$(printf 'list\n' | "$KFMON_IPC" 2>/dev/null | grep ':koreader.png:' | cut -d: -f1)
 if [ -z "$watch" ]; then
 	log "no KFMon watch for koreader.png"
 	banner "KOReader autostart failed" "KFMon has no KOReader entry"
 	exit 0
 fi
 
+# Never leave the spinner running under KOReader.
+pkill -f /etc/init.d/on-animator.sh
+killall pickel-imx pickel 2>/dev/null
 echo $((failed + 1)) > "$CRASHES"
 sync
 log "start watch $watch (attempt $((failed + 1)))"
