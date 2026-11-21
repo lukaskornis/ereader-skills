@@ -30,7 +30,7 @@ keeps the boot patch current.
 4. The device reboots before the commit: `guard.sh boot` (koboot launcher) restores the snapshot before KOReader starts.
 5. Wi-Fi or SSH lost during development (after a reboot, a wake, a menu tap): `guard.sh keep`, started at boot by
    the launcher and again by the boot patch, checks every 15 s while KOReader runs and is awake, and only within
-   60 minutes of ink's last connection (every connection touches `guard/dev`). After 60 s down it runs
+   60 minutes of ink's last connection (outside that window it sleeps 2 min between looks, 2026-11-21) (every connection touches `guard/dev`). After 60 s down it runs
    `guard.sh net`; while no saved network is in range it retries after 2, 4, then every 8 minutes. It stands aside
    while a change is armed, so a patch that breaks Wi-Fi still fails ink's check and gets reverted. Outside that
    hour it does nothing, and the owner's Wi-Fi off stays off. Wi-Fi turned off by hand in KOReader stays off during

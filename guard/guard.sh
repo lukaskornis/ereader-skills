@@ -212,7 +212,9 @@ cmd_keep() {
 	down=0
 	wait=60
 	while :; do
-		sleep 15
+		# Outside the dev window nothing is checked, so it wakes rarely; the first check after ink touches the
+		# marker comes within 2 min, well before the 60 s down timer would have acted anyway.
+		if dev_active; then sleep 15; else sleep 120; fi
 		if ! dev_active || [ -z "$(reader_pid)" ] || [ -f "$PENDING" ] || [ -f "$WIFI_OFF" ] ||
 			[ "$(cat /sys/power/state-extended 2>/dev/null)" = 1 ]; then
 			down=0
