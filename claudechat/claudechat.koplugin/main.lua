@@ -55,14 +55,16 @@ local REQUEST_TIMEOUT_S = 600
 local CONNECT_TIMEOUT_S = 15
 -- Longest silence before giving up; Claude Code can take ~15 s to start on a cold Mac.
 local READ_TIMEOUT_S = 60
--- Pause between picking up new text; a page render takes 0.1 to 0.2 s on the Aura ONE, so this leaves the
--- frames below about half of the CPU.
-local LIVE_REFRESH_S = 0.2
--- New text dissolves in: an A2 frame this often, each pixel landing up to DISSOLVE_SPAN_S after its turn in the
--- sweep. A sweep may trail the text that has arrived by DISSOLVE_LAG_S at most.
+-- Pause between picking up new text; a page render takes 0.1 to 0.2 s on the Aura ONE and stalls the dissolve
+-- frames below, so renders stay rare and the dissolve's pen smooths the batches out.
+local LIVE_REFRESH_S = 0.5
+-- New text dissolves in: an A2 frame this often, a pen writing DISSOLVE_RATE pixels of line per second (about a
+-- line per 0.8 s), each pixel landing up to DISSOLVE_SPAN_S behind it. The pen speeds up rather than trail the
+-- text that has arrived by more than DISSOLVE_LAG_S.
 local FRAME_S = 0.05
-local DISSOLVE_SPAN_S = 0.25
-local DISSOLVE_LAG_S = 0.6
+local DISSOLVE_RATE = 1600
+local DISSOLVE_SPAN_S = 0.14
+local DISSOLVE_LAG_S = 1.0
 -- Wait after each failed attempt; the last entry is just the pause before giving up.
 local RETRY_DELAYS_S = { 2, 4, 8, 16, 0 }
 local MODELS = { { id = "haiku", text = "Haiku" }, { id = "sonnet", text = "Sonnet" }, { id = "opus", text = "Opus" } }
@@ -622,20 +624,16 @@ function ChatView:dissolveInto(old)
     local box = self.body[1]
     box:_render()
     if box.bb:getType() ~= Blitbuffer.TYPE_BB8 then return false end
-    local now = time.to_s(time.now())
     if not self.dissolve then
         old:_render()
         local w, h = box.bb:getWidth(), box.bb:getHeight()
         local d = Dissolve.new(w, h, ffi.cast("uint8_t*", old.bb.data), old.bb.stride, os.time())
         self.dissolve = d
         self.dissolve_bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8, d.shown, w)
-        self.dissolve_last = now
         self.dissolve_frame = function() self:dissolveFrame() end
+        d:step(time.to_s(time.now()))
     end
-    -- Each batch of text sweeps in over about the time until the next one arrives.
-    local sweep = math.max(0.15, math.min(1.0, now - self.dissolve_last))
-    self.dissolve_last = now
-    self.dissolve:setTarget(ffi.cast("uint8_t*", box.bb.data), box.bb.stride, now, sweep, DISSOLVE_SPAN_S,
+    self.dissolve:setTarget(ffi.cast("uint8_t*", box.bb.data), box.bb.stride, DISSOLVE_RATE, DISSOLVE_SPAN_S,
         DISSOLVE_LAG_S)
     if not self.dissolve_running then
         self.dissolve_running = true
@@ -645,7 +643,7 @@ function ChatView:dissolveInto(old)
 end
 
 -- One frame: pixels now due go to the panel with A2, quiet lines get their greys back with a non-flashing
--- refresh. Once the reply is in and nothing is left, the page settles to its normal paint.
+-- refresh each. Once the reply is in and nothing is left, the page settles to its normal paint.
 function ChatView:dissolveFrame()
     local d = self.dissolve
     if not d then return end
@@ -660,7 +658,7 @@ function ChatView:dissolveFrame()
         refresh(Screen, ox + box.x0, oy + y0, w, h)
     end
     if changed then push(changed, Screen.refreshA2) end
-    if cleaned then push(cleaned, Screen.refreshUI) end
+    for _, line in ipairs(cleaned or {}) do push(line, Screen.refreshUI) end
     if d:busy() or d:cleaning() then
         UIManager:scheduleIn(FRAME_S, self.dissolve_frame)
         return
