@@ -1,11 +1,10 @@
 #!/bin/sh
-# Boot into KOReader through KFMon, so it starts exactly as a tap on koreader.png would (Nickel env, Nickel back on exit).
+# Boot straight into KOReader: it starts as soon as Nickel's process exists and replaces it; Nickel comes back on exit.
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/Kobo
 DIR=/mnt/onboard/.adds/koboot
 KO=/mnt/onboard/.adds/koreader
-KFMON_IPC=/usr/local/kfmon/bin/kfmon-ipc
 LOG="$DIR/koboot.log"
 CRASHES="$DIR/crashes"
-CANCEL_MS=2000
 
 log() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> "$LOG"; }
 # A white band across the middle of Nickel's screen: bold title, smaller line under it.
@@ -36,69 +35,28 @@ fi
 i=0
 until pidof nickel >/dev/null; do
 	i=$((i + 1))
-	[ $i -gt 240 ] && { log "no nickel, giving up"; exit 0; }
-	usleep 500000
+	[ $i -gt 1200 ] && { log "no nickel, giving up"; exit 0; }
+	usleep 100000
 done
 log "nickel up"
-
-# Nickel opening its library DB is the last step before its home screen; killing it earlier risks the DB.
-i=0
-until ls -l "/proc/$(pidof -s nickel)/fd" 2>/dev/null | grep -q KoboReader.sqlite; do
-	i=$((i + 1))
-	[ $i -gt 240 ] && { log "nickel never opened its DB, giving up"; exit 0; }
-	usleep 500000
-done
-log "nickel db open"
-
-# Nickel kills its boot spinner (on-animator.sh, pickel every 250 ms) once its home screen is up: that is the
-# ready signal. Launching before it left the spinner drawing over KOReader and burning battery.
-i=0
-while pgrep -f /etc/init.d/on-animator.sh >/dev/null; do
-	i=$((i + 1))
-	[ $i -gt 80 ] && { log "boot spinner still up after 20 s"; break; }
-	usleep 250000
-done
-log "nickel home up"
-
-# KFMon lists the koreader.png watch once it has set it up after Nickel's start: the launch needs exactly that.
-# A fixed 4 s here once still found no watch.
-kfmon_watch() { printf 'list\n' | "$KFMON_IPC" 2>/dev/null | grep ':koreader.png:' | cut -d: -f1; }
-i=0
-watch=$(kfmon_watch)
-until [ -n "$watch" ]; do
-	i=$((i + 1))
-	[ $i -gt 60 ] && break
-	usleep 250000
-	watch=$(kfmon_watch)
-done
-log "kfmon ready: watch ${watch:-none}"
 
 if pgrep -f reader.lua >/dev/null; then
 	log "KOReader already running"
 	exit 0
 fi
 
-banner "Starting KOReader" "Tap to stay in Nickel"
-cd "$KO" || exit 0
-if ./luajit "$DIR/tap-wait.lua" $CANCEL_MS; then
-	log "tap: staying in Nickel"
-	banner "Staying in Nickel"
-	exit 0
-fi
-
-if [ -z "$watch" ]; then
-	log "no KFMon watch for koreader.png"
-	banner "KOReader autostart failed" "KFMon has no KOReader entry"
-	exit 0
-fi
-
-# Never leave the spinner running under KOReader.
+# KOReader starts the moment Nickel exists, not after its home screen: koreader.sh takes the env it needs from
+# Nickel's process (set by rcS before Nickel starts), stops Nickel and its helpers, and starts Nickel again on
+# exit. Nickel has not opened its DB yet this early, so stopping it cannot hurt the DB. A firmware update wipes
+# the rootfs launcher, so the first boot after one (DB migration) always runs plain Nickel.
+# The boot spinner is stopped first: rcS started it, Nickel would have, and it would keep drawing over KOReader.
 pkill -f /etc/init.d/on-animator.sh
 killall pickel-imx pickel 2>/dev/null
 echo $((failed + 1)) > "$CRASHES"
 sync
-log "start watch $watch (attempt $((failed + 1)))"
-printf 'start:%s\n' "$watch" | "$KFMON_IPC" >/dev/null 2>&1
+log "start KOReader directly (attempt $((failed + 1)))"
+cd "$KO" || exit 0
+setsid ./koreader.sh </dev/null >/dev/null 2>&1 &
 
 # A start counts as clean once KOReader has stayed up for 30 s.
 up=0
