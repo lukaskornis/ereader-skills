@@ -81,3 +81,4 @@ Seconds from `showReader`: "Opening file" popup painted 0.05 to 0.07, `openDocum
 - Toggles added 2026-11-15: Full CPU speed (above) and a Wi-Fi button in the Shelf footer.
 - Suspend after 15 min and shutdown after 3 days are fine.
 - Lazy reader modules (2026-11-21): patch-fast-page-turn no longer requires readerrolling/readerpaging at startup; a loader in front of package.loaders patches them when the reader first loads them. KOReader opening on the Shelf skips them; page turns unchanged (settled 0.12-0.14 s).
+- Lazy plugins (2026-11-21): patch-lazy-plugins loads 9 plugins at start and 28 on first use; plugin load 125-131 ms instead of about 480 ms. Direct boot (koboot) starts KOReader at 6.6 s uptime instead of 17.4 s.
