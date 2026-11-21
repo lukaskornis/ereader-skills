@@ -55,6 +55,8 @@ local READ_TIMEOUT_S = 60
 local LIVE_REFRESH_S = 0.4
 -- Wait after each failed attempt; the last entry is just the pause before giving up.
 local RETRY_DELAYS_S = { 2, 4, 8, 16, 0 }
+-- Wi-Fi normally associates in about 6 s; a failed association falls back to a full scan.
+local WIFI_WAIT_S = 45
 local MODELS = { { id = "haiku", text = "Haiku" }, { id = "sonnet", text = "Sonnet" }, { id = "opus", text = "Opus" } }
 local EFFORTS = { { id = "low", text = "Low" }, { id = "medium", text = "Med" }, { id = "high", text = "High" },
                   { id = "max", text = "Max" } }
@@ -106,6 +108,14 @@ local function startLocalRelay()
     local host = config().host
     if not host or host:sub(1, 10) ~= "127.0.0.1:" then return end
     os.execute("sh " .. LOCAL_START .. " >/dev/null 2>&1 &")
+end
+
+-- Wi-Fi turns itself off when idle, so it is started without asking the moment a question box opens:
+-- it is up by the time the question is typed. NetworkConnected (onNetworkConnected) follows.
+local function warmUp()
+    startLocalRelay()
+    if NetworkMgr:isWifiOn() then return end
+    NetworkMgr:enableWifi(nil, false)
 end
 
 local function chatsDir()
@@ -250,6 +260,7 @@ local function streamFromRelay(cfg, payload, fd)
             ffiutil.writeToFD(fd, chunk)
         end)
         if received then return end
+        ffiutil.writeToFD(fd, JSON.encode({ status = _("Waking the relay") }) .. "\n")
         socket.sleep(delay)
     end
     ffiutil.writeToFD(fd, JSON.encode({
@@ -542,7 +553,7 @@ function ChatView:exchangeHtml(i)
     else
         question = self.pending.question
         reply = self.pending.html ~= "" and partialHtml(self.pending.html)
-            or '<p class="thinking">' .. _("Thinking") .. string.rep(".", self.pending.dots) .. "</p>"
+            or '<p class="thinking">' .. escape(self.pending.status) .. string.rep(".", self.pending.dots) .. "</p>"
     end
     reply = reply:gsub("<svg[^>]*>", function(tag) return self:fitSvg(tag) end)
         :gsub("<svg.-</svg>", '<div class="figure">%0</div>')
@@ -650,8 +661,15 @@ function ChatView:onTurnBack() return self:turn(-1) end
 
 -- A new question goes out: it gets its own exchange, shown at once with "Thinking" until text arrives.
 function ChatView:beginPending(question)
-    self.pending = { question = question, html = "", dots = 1 }
+    self.pending = { question = question, html = "", dots = 1, status = _("Thinking") }
     self:show(self:lastIndex())
+end
+
+-- The step shown until the first words arrive: Connecting to Wi-Fi, Sending, Reaching Claude, Thinking…
+function ChatView:setStatus(status)
+    if not self.pending or self.pending.status == status then return end
+    self.pending.status = status
+    if self.pending.html == "" and self.index == self:lastIndex() then self:refresh() end
 end
 
 function ChatView:updatePending(html, dots)
@@ -1238,6 +1256,7 @@ function ClaudeChat:prompt(title, on_text, text, choice)
     ref.dialog = dialog
     UIManager:show(dialog)
     dialog:onShowKeyboard()
+    warmUp()
 end
 
 function ClaudeChat:askNewChat()
@@ -1265,9 +1284,42 @@ function ClaudeChat:send(file, chat, prompt, label, choice)
         saveConfig(cfg)
         G_reader_settings:flush()
     end
-    NetworkMgr:runWhenOnline(function()
-        self:streamReply(file, chat, prompt, label, cfg, choice)
+    local view = self:showChatView(file, chat)
+    view:beginPending(label or shorten(prompt, 120))
+    local go = function() self:streamReply(file, chat, prompt, label, cfg, choice) end
+    if NetworkMgr:isConnected() then return go() end
+    view:setStatus(_("Connecting to Wi-Fi"))
+    self:whenOnline(go, function()
+        view:endPending()
+        if view:exchangeCount() == 0 then self:closeChatView() end
+        self:showSendFailed(_("Wi-Fi did not connect."), file, chat, prompt, label, choice)
     end)
+end
+
+-- Runs go once the reader is connected, turning Wi-Fi on without the stock "Turn on Wi-Fi?" prompt;
+-- fail runs instead after WIFI_WAIT_S. Closing the chat view drops the wait.
+function ClaudeChat:whenOnline(go, fail)
+    local waiting = { go = go }
+    waiting.timeout = function()
+        if self.waiting ~= waiting then return end
+        self.waiting, self.cancel = nil, nil
+        fail()
+    end
+    self.waiting = waiting
+    self.cancel = function()
+        UIManager:unschedule(waiting.timeout)
+        self.waiting, self.cancel = nil, nil
+    end
+    UIManager:scheduleIn(WIFI_WAIT_S, waiting.timeout)
+    if not NetworkMgr:isWifiOn() then NetworkMgr:enableWifi(nil, false) end
+end
+
+function ClaudeChat:onNetworkConnected()
+    local waiting = self.waiting
+    if not waiting then return end
+    UIManager:unschedule(waiting.timeout)
+    self.waiting, self.cancel = nil, nil
+    waiting.go()
 end
 
 -- The chat view for file, opened if it is not already up.
@@ -1322,11 +1374,13 @@ function ClaudeChat:streamReply(file, chat, prompt, label, cfg, choice)
         streamFromRelay(cfg, payload, write_fd)
     end, true)
     if not pid then
+        self.view:endPending()
+        if self.view:exchangeCount() == 0 then self:closeChatView() end
         self:showSendFailed(_("Could not start the request."), file, chat, prompt, label, choice)
         return
     end
     local view = self:showChatView(file, chat)
-    view:beginPending(label or shorten(prompt, 120))
+    view:setStatus(_("Sending"))
     local tick
     local pending, html, result, ticks = "", "", nil, 0
     local function reap()
@@ -1338,6 +1392,8 @@ function ClaudeChat:streamReply(file, chat, prompt, label, cfg, choice)
             result = { error = T(_("Unreadable answer from the relay:\n%1"), shorten(line, 200)) }
         elseif obj.delta then
             html = html .. obj.delta
+        elseif obj.status then
+            view:setStatus(_(obj.status))
         else
             result = obj
         end

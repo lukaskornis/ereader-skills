@@ -172,7 +172,7 @@ fn handle(stream: TcpStream, key: &str) {
         return reply(&stream, 400, &json!({"error": "empty prompt"}));
     };
     if route.1 == "/chat" {
-        let result = chat(&ask, &mut |_| true);
+        let result = chat(&ask, &mut |_| true, &mut |_| {});
         let code = if result.get("error").is_some() { 502 } else { 200 };
         return reply(&stream, code, &result);
     }
@@ -190,18 +190,22 @@ fn stream_chat(mut stream: TcpStream, ask: Ask) {
     let worker_gone = gone.clone();
     std::thread::spawn(move || {
         let delta_tx = tx.clone();
-        let result = chat(&ask, &mut |piece| {
+        let status_tx = tx.clone();
+        let on_text = &mut |piece: &str| {
             if !piece.is_empty() && delta_tx.send(json!({ "delta": piece })).is_err() {
                 return false;
             }
             !worker_gone.load(Ordering::Relaxed)
+        };
+        let result = chat(&ask, on_text, &mut |status| {
+            let _ = status_tx.send(json!({ "status": status }));
         });
         let _ = tx.send(result);
     });
     loop {
         let (obj, last) = match rx.recv_timeout(KEEPALIVE) {
             Ok(obj) => {
-                let last = obj.get("delta").is_none();
+                let last = obj.get("delta").is_none() && obj.get("status").is_none();
                 (obj, last)
             }
             Err(RecvTimeoutError::Timeout) => (json!({"delta": ""}), false),
@@ -293,7 +297,7 @@ fn prune_sessions() {
 
 /// The finished reply ({session_id, html, usage}) or {error}. History is saved only after a reply, so a
 /// failed request leaves no dangling question behind.
-fn chat(ask: &Ask, on_text: &mut dyn FnMut(&str) -> bool) -> Value {
+fn chat(ask: &Ask, on_text: &mut dyn FnMut(&str) -> bool, on_status: &mut dyn FnMut(&str)) -> Value {
     let Some(api_key) = api_key() else { return json!({"error": NO_KEY}) };
     let known = ask.session_id.as_deref().filter(|id| valid_session_id(id));
     let history = known.and_then(load_history);
@@ -310,7 +314,9 @@ fn chat(ask: &Ask, on_text: &mut dyn FnMut(&str) -> bool) -> Value {
     };
     messages.push(json!({"role": "user", "content": prompt}));
     let system = if ask.long { LONG_SYSTEM_PROMPT } else { SYSTEM_PROMPT };
-    let reply = match provider::stream(&api_key, &ask.model, ask.effort.as_deref(), system, &messages, on_text) {
+    // Joining Wi-Fi spends the pool again, so this runs before every request, not once at start.
+    credit_entropy();
+    let reply = match provider::stream(&api_key, &ask.model, ask.effort.as_deref(), system, &messages, on_text, on_status) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("claude: {e}");
@@ -319,6 +325,9 @@ fn chat(ask: &Ask, on_text: &mut dyn FnMut(&str) -> bool) -> Value {
     };
     messages.push(json!({"role": "assistant", "content": reply.blocks}));
     save_history(&id, &messages);
+    if reply.text.contains("<img") {
+        on_status("Adding pictures");
+    }
     json!({
         "session_id": id,
         "html": inline_images(&strip_fence(&reply.text)),
@@ -402,6 +411,33 @@ fn inline_images(html: &str) -> String {
         None => String::new(),
     })
     .into_owned()
+}
+
+/// The Kobo's 3.0 kernel has no getrandom syscall, so TLS falls back to waiting until /dev/random is readable,
+/// which needs 64 bits of credited entropy. An idle reader sits below that, and the first handshake hung for a
+/// minute or more (2026-11-21). Crediting 512 bits from the long-seeded /dev/urandom ends the wait.
+/// Harmless on the router, whose kernel has getrandom.
+fn credit_entropy() {
+    // _IOW('R', 0x03, int[2]); the libc crate leaves it out for musl.
+    const RNDADDENTROPY: u32 = 0x4008_5203;
+    #[repr(C)]
+    struct PoolInfo {
+        entropy_count: libc::c_int,
+        buf_size: libc::c_int,
+        buf: [u8; 64],
+    }
+    let mut info = PoolInfo { entropy_count: 512, buf_size: 64, buf: [0; 64] };
+    let seeded = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut info.buf));
+    let Ok(random) = fs::OpenOptions::new().write(true).open("/dev/random") else { return };
+    if seeded.is_err() {
+        return;
+    }
+    use std::os::fd::AsRawFd;
+    // SAFETY: RNDADDENTROPY reads a rand_pool_info whose buf holds buf_size bytes, as laid out above.
+    let result = unsafe { libc::ioctl(random.as_raw_fd(), RNDADDENTROPY as _, &info) };
+    if result != 0 {
+        eprintln!("could not credit entropy: {}", std::io::Error::last_os_error());
+    }
 }
 
 fn main() {

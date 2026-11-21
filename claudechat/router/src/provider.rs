@@ -8,6 +8,12 @@ pub const TIMEOUT: Duration = Duration::from_secs(600);
 pub const TOO_SLOW: &str = "Claude took longer than 10 minutes.";
 const CLAUDE_CODE_PREFIX: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 pub const HUNG_UP: &str = "reader hung up";
+// A fresh Wi-Fi link often fails its first connect or TLS handshake; these clear within seconds.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+// Thinking streams as it goes and the API pings between events, so 25 s of silence means a dead link.
+// Right after Wi-Fi wakes the first TLS handshake can hang until this fires; the retry then works at once.
+const READ_TIMEOUT: Duration = Duration::from_secs(25);
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
 
 pub struct Reply {
     /// Every content block exactly as the API sent it, thinking and signatures included; the next turn
@@ -39,7 +45,7 @@ fn error_message(body: &str) -> String {
 }
 
 /// Streams one reply. `on_text` gets each piece of text as it is written; returning false stops the
-/// request (the reader hung up).
+/// request (the reader hung up). `on_status` gets each step before text arrives, for the reader to show.
 pub fn stream(
     api_key: &str,
     model: &str,
@@ -47,6 +53,7 @@ pub fn stream(
     system: &str,
     messages: &[Value],
     on_text: &mut dyn FnMut(&str) -> bool,
+    on_status: &mut dyn FnMut(&str),
 ) -> Result<Reply, String> {
     let subscription = api_key.starts_with("sk-ant-oat");
     // Subscription tokens are only accepted when the system prompt opens as Claude Code.
@@ -67,26 +74,44 @@ pub fn stream(
         body["output_config"] = json!({ "effort": effort });
     }
     let started = Instant::now();
-    let mut request = ureq::post(&format!("{}/v1/messages", base_url()))
-        .timeout(TIMEOUT)
-        .set("anthropic-version", "2026-10-21")
-        .set("content-type", "application/json");
-    request = if subscription {
-        request
-            .set("authorization", &format!("Bearer {api_key}"))
-            .set("anthropic-beta", "oauth-2025-04-20")
-    } else {
-        request.set("x-api-key", api_key)
-    };
-    let response = request.send_string(&body.to_string());
-    let response = match response {
-        Ok(r) => r,
-        Err(ureq::Error::Status(code, r)) => {
-            let text = r.into_string().unwrap_or_default();
-            return Err(format!("Claude API {}: {}", code, error_message(&text)));
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(READ_TIMEOUT)
+        .build();
+    let body = body.to_string();
+    let mut attempt = 0;
+    let response = loop {
+        on_status(if attempt == 0 { "Reaching Claude" } else { "Retrying" });
+        let mut request = agent
+            .post(&format!("{}/v1/messages", base_url()))
+            .timeout(TIMEOUT)
+            .set("anthropic-version", "2026-10-21")
+            .set("content-type", "application/json");
+        request = if subscription {
+            request
+                .set("authorization", &format!("Bearer {api_key}"))
+                .set("anthropic-beta", "oauth-2025-04-20")
+        } else {
+            request.set("x-api-key", api_key)
+        };
+        let failure = match request.send_string(&body) {
+            Ok(r) => break r,
+            Err(ureq::Error::Status(code, r)) if code < 500 && code != 429 => {
+                let text = r.into_string().unwrap_or_default();
+                return Err(format!("Claude API {}: {}", code, error_message(&text)));
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                format!("Claude API {}: {}", code, error_message(&r.into_string().unwrap_or_default()))
+            }
+            Err(e) => format!("Could not reach Claude: {}", e),
+        };
+        let Some(delay) = RETRY_DELAYS.get(attempt) else { return Err(failure) };
+        eprintln!("claude: {failure}, retrying");
+        attempt += 1;
+        std::thread::sleep(*delay);
+        if !on_text("") {
+            return Err(HUNG_UP.into());
         }
-        Err(e) if started.elapsed() >= TIMEOUT => return Err(format!("{} ({})", TOO_SLOW, e)),
-        Err(e) => return Err(format!("Could not reach Claude: {}", e)),
     };
 
     let mut blocks: Vec<Value> = Vec::new();
@@ -98,6 +123,9 @@ pub fn stream(
         let line = match line {
             Ok(l) => l,
             Err(_) if started.elapsed() >= TIMEOUT => return Err(TOO_SLOW.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err("Claude went silent for 25 s; the connection is probably down.".into())
+            }
             Err(e) => return Err(format!("Connection to Claude dropped: {}", e)),
         };
         let Some(data) = line.strip_prefix("data:") else { continue };
@@ -110,6 +138,9 @@ pub fn stream(
                     blocks.resize(index + 1, Value::Null);
                 }
                 blocks[index] = event["content_block"].clone();
+                if event["content_block"]["type"] == "thinking" {
+                    on_status("Thinking");
+                }
             }
             "content_block_delta" => {
                 let index = event["index"].as_u64().unwrap_or(0) as usize;

@@ -29,6 +29,7 @@ name = "claudechat"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "libc",
  "regex-lite",
  "serde_json",
  "ureq",
