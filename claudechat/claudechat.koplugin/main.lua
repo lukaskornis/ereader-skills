@@ -28,6 +28,8 @@ local JSON = require("json")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local NetworkMgr = require("ui/network/manager")
+local DocSettings = require("docsettings")
+local Event = require("ui/event")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local RightContainer = require("ui/widget/container/rightcontainer")
 local Size = require("ui/size")
@@ -137,6 +139,7 @@ table { border-collapse: collapse; margin: 0.8em 0; }
 th, td { border: 1px solid black; padding: 0.2em 0.5em; text-align: left; vertical-align: top; }
 img { max-width: 100%; }
 img { display: block; margin: 0.8em auto; }
+span.hl { text-decoration: underline; }
 ]]
 
 local function shorten(text, max)
@@ -144,6 +147,22 @@ local function shorten(text, max)
     if #text <= max then return text end
     local cut = text:sub(1, max):gsub("[\192-\255][\128-\191]*$", "") -- never split a UTF-8 character
     return cut .. "…"
+end
+
+-- Wraps the first occurrence of each highlighted text in html, matching across any run of whitespace. A highlight
+-- that spans tags is left unmarked here; it still lives in the chat and in the book.
+local function markHighlights(html, texts)
+    for _, text in ipairs(texts) do
+        local words = {}
+        for word in text:gmatch("%S+") do
+            local safe = word:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+            table.insert(words, (safe:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")))
+        end
+        if #words > 0 then
+            html = html:gsub(table.concat(words, "%s+"), '<span class="hl">%0</span>', 1)
+        end
+    end
+    return html
 end
 
 -- Reads the state comment at the top of a chat file; nil for any other file.
@@ -280,7 +299,7 @@ end
 local function partialHtml(html)
     html = html:gsub("^%s*```%w*%s*", "")
     html = html:gsub("<[^>]*$", "")
-    html = html:gsub("<img[^>]-https?://[^>]*>", "")
+    html = html:gsub("<img[^>]*>", "")
     local last_svg
     for pos in html:gmatch("()<svg") do last_svg = pos end
     if last_svg and not html:find("</svg>", last_svg, true) then
@@ -403,6 +422,8 @@ function ChatView:layout()
 end
 
 function ChatView:init()
+    self.page_counts = {}
+    self:countPages()
     local width, height = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = width, h = height }
     self.title_bar = TitleBar:new{
@@ -494,8 +515,11 @@ function ChatView:newFooter()
     end
     if self.pending and self.index == self:lastIndex() then
         center = _("writing…")
-    elseif shown(cfg, "show_pages") and box.page_count > 1 then
-        center = box.page_number .. " / " .. box.page_count
+    elseif shown(cfg, "show_pages") then
+        local page, total = self:chatPage()
+        local reply = box.page_count > 1 and (box.page_number .. " / " .. box.page_count) or nil
+        local chat = total and self:exchangeCount() > 1 and (page .. " / " .. total) or nil
+        center = reply and chat and (reply .. "  ·  " .. chat) or reply or chat or ""
     end
     if shown(cfg, "show_five_hour") and usage.five_hour then
         right = T(_("5h %1%"), math.floor(100 * usage.five_hour + 0.5))
@@ -549,7 +573,7 @@ function ChatView:exchangeHtml(i)
     local question, reply
     if i <= self:exchangeCount() then
         local user = self.chat.turns[2 * i - 1]
-        question, reply = user.label or user.text, self.chat.turns[2 * i].html
+        question, reply = user.label or user.text, markHighlights(self.chat.turns[2 * i].html, self:highlightTexts())
     else
         question = self.pending.question
         reply = self.pending.html ~= "" and partialHtml(self.pending.html)
@@ -560,6 +584,27 @@ function ChatView:exchangeHtml(i)
         :gsub("<img[^>]*>", '<div class="figure">%0</div>')
     local follow = (i == self:exchangeCount() and not self.pending) and followHtml() or ""
     return "<h2>" .. escape(question) .. "</h2>" .. reply .. follow
+end
+
+-- Highlights made here (kept in the chat until it is next opened as a book) and those already in the book's
+-- annotations; both show grey here.
+function ChatView:highlightTexts()
+    if self.highlight_texts then return self.highlight_texts end
+    local texts, seen = {}, {}
+    local function add(text)
+        if text and text ~= "" and not seen[text] then
+            seen[text] = true
+            table.insert(texts, text)
+        end
+    end
+    for _, h in ipairs(self.chat.highlights or {}) do add(h.text) end
+    local annotations = self.file and DocSettings:hasSidecarFile(self.file)
+        and DocSettings:open(self.file):readSetting("annotations") or {}
+    for _, a in ipairs(annotations) do
+        if a.drawer then add(a.text) end
+    end
+    self.highlight_texts = texts
+    return texts
 end
 
 function ChatView:lastIndex()
@@ -587,7 +632,39 @@ function ChatView:replaceBox(i, page)
     local box = self:newBox(self:exchangeHtml(i))
     box:setPageNumber(math.max(1, math.min(page, box.page_count)))
     self.body[1] = box
+    if i <= self:exchangeCount() then self.page_counts[i] = box.page_count end
     return old
+end
+
+-- Lays out the exchanges not yet counted, one per idle moment, so the footer can show the page within the whole
+-- chat. Counts reset when the layout settings change.
+function ChatView:countPages()
+    UIManager:unschedule(self.count_next)
+    self.count_next = function()
+        for i = 1, self:exchangeCount() do
+            if not self.page_counts[i] then
+                local box = self:newBox(self:exchangeHtml(i))
+                self.page_counts[i] = box.page_count
+                box:free()
+                UIManager:scheduleIn(0.2, self.count_next)
+                return
+            end
+        end
+        self:updateFooter()
+    end
+    UIManager:scheduleIn(1, self.count_next)
+end
+
+-- This page's number within the whole chat and the chat's total, once every exchange is counted.
+function ChatView:chatPage()
+    local before, total = 0, 0
+    for i = 1, self:exchangeCount() do
+        local count = self.page_counts[i]
+        if not count then return end
+        if i < self.index then before = before + count end
+        total = total + count
+    end
+    return before + self.body[1].page_number, total
 end
 
 -- Shows exchange i at its first page, or at its last when paging back into it.
@@ -683,6 +760,7 @@ end
 function ChatView:endPending()
     local was_live = self.index == self:lastIndex()
     self.pending = nil
+    self:countPages()
     if self:exchangeCount() == 0 then return end
     if was_live and self.index <= self:exchangeCount() then
         self:refresh()
@@ -707,17 +785,30 @@ function ChatView:onSelected(text)
             run()
         end }
     end
-    local row = { action(_("Copy"), function() Device.input.setClipboardText(text) end) }
-    if not self.pending then
-        table.insert(row, action(_("More on that"), function() self.on_select("more", text) end))
-        table.insert(row, action(_("New chat"), function() self.on_select("new", text) end))
+    local word = util.trim(text)
+    -- One held word opens the dictionary, as in a book.
+    if word ~= "" and not word:find("%s") then
+        return self.on_dict(word, unselect)
     end
-    dialog = ButtonDialog:new{ buttons = { row }, tap_close_callback = unselect }
+    local copy = action(_("Copy"), function() Device.input.setClipboardText(text) end)
+    local dict = action(_("Dictionary"), function() self.on_dict(word) end)
+    local buttons = { { copy, dict } }
+    -- While a reply is being written nothing may ask or save: a second question would cut it off.
+    if not self.pending then
+        buttons = {
+            { action(_("Highlight"), function() self.on_highlight(word) end), copy, dict },
+            { action(_("More on that"), function() self.on_select("more", text) end),
+              action(_("New chat"), function() self.on_select("new", text) end) },
+        }
+    end
+    dialog = ButtonDialog:new{ buttons = buttons, tap_close_callback = unselect }
     UIManager:show(dialog)
 end
 
 -- The settings changed: lay the exchange in view out again from its first page.
 function ChatView:applySettings()
+    self.page_counts = {}
+    self:countPages()
     self:layout()
     self.body.padding = self.margin
     if self:lastIndex() > 0 then self:replaceBox(self.index, 1):free() end
@@ -739,6 +830,7 @@ function ChatView:onSpread() return self:zoom(1) end
 function ChatView:onPinch() return self:zoom(-1) end
 
 function ChatView:onCloseWidget()
+    UIManager:unschedule(self.count_next)
     self.body[1]:free()
 end
 
@@ -1338,12 +1430,57 @@ function ClaudeChat:showChatView(file, chat)
         on_close = function() self:closeChatView() end,
         on_settings = function() self:showSettings() end,
         on_select = function(action, text) self:askFromView(view, action, text) end,
+        on_dict = function(word, on_close) self.ui.dictionary:onLookupWord(word, false, nil, nil, nil, on_close) end,
+        on_highlight = function(text) self:highlightInView(view, text) end,
     }
     view.file = file
     self.view = view
     if view:exchangeCount() > 0 then view:show(view.index) end
     UIManager:show(view, "full")
     return view
+end
+
+-- Kept in the chat until it is next opened as a book, where it becomes a real highlight (KOReader needs the
+-- book's own positions for that, which only the opened book has).
+function ClaudeChat:highlightInView(view, text)
+    view.chat.highlights = view.chat.highlights or {}
+    table.insert(view.chat.highlights, { text = text, datetime = os.date("%Y-%m-%d %H:%M:%S") })
+    local saved, err = saveChat(view.file, view.chat)
+    if not saved then
+        UIManager:show(InfoMessage:new{ text = T(_("Could not save the chat:\n%1"), tostring(err)) })
+        return
+    end
+    view.highlight_texts = nil
+    view.page_counts = {}
+    view:countPages()
+    view:refresh()
+    UIManager:setDirty(view, function() return "ui", view.body.dimen end)
+end
+
+-- Opened as a book: highlights made in the chat view become the book's highlights, then leave the chat state.
+function ClaudeChat:onReaderReady()
+    local file = self.ui.document and self.ui.document.file
+    local chat = loadChat(file)
+    if not chat or not chat.highlights or #chat.highlights == 0 then return end
+    local left = {}
+    for _, h in ipairs(chat.highlights) do
+        local found = self.ui.document:findText(h.text, -1, 0, true, nil, false, 1)
+        local hit = found and found[1]
+        if hit then
+            local item = { page = hit.start, pos0 = hit.start, pos1 = hit["end"], text = h.text, datetime = h.datetime,
+                           drawer = self.ui.view.highlight.saved_drawer or "lighten",
+                           color = self.ui.view.highlight.saved_color, chapter = self.ui.toc:getTocTitleByPage(hit.start) }
+            local index = self.ui.annotation:addItem(item)
+            UIManager:broadcastEvent(Event:new("AnnotationsModified",
+                { item, nb_highlights_added = 1, index_modified = index }))
+        else
+            table.insert(left, h)
+        end
+    end
+    if #left == #chat.highlights then return end
+    chat.highlights = #left > 0 and left or nil
+    saveChat(file, chat)
+    UIManager:setDirty(self.ui, "ui")
 end
 
 function ClaudeChat:closeChatView()

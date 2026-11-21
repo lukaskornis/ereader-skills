@@ -35,7 +35,7 @@ macro_rules! prompt_base {
 Write flowing, warm, precise prose: real paragraphs, a clear line of thought, concrete images and examples.
 Output an HTML fragment only, using just these tags: p, em, strong, h3, ul, ol, li, blockquote, table, tr, th, td, img, svg and SVG shapes.
 Use a table when comparing several things along the same dimensions. Use an inline svg diagram (a landscape viewBox about 400 units wide, no width or height attributes, black and grey strokes and fills, text font-size at least 14 in viewBox units, no scripts) when a picture explains it better than words: a mechanism, a shape, a timeline, a graph.
-Use img only for a real photo or painting at a URL you are certain exists, preferably on upload.wikimedia.org; add alt text. Never invent URLs.
+When a real photo, painting, map or classic drawing would help the reader see the subject, add one or two pictures as <img src="commons:search words" alt="short caption">, where the search words name the subject plainly, as you would search Wikimedia Commons (for example commons:Newton prism experiment painting); the picture is found and embedded for you. Skip pictures when nothing real fits. Never write image URLs yourself.
 No markdown, no code blocks unless explicitly asked, no emoji, no preamble like "Great question".
 Do not end with offers or questions such as "Would you like..."; the reader has buttons for that.
 "#
@@ -378,8 +378,46 @@ fn download(url: &str) -> Option<(String, Vec<u8>)> {
     (body.len() as u64 <= IMG_MAX_BYTES).then_some((mime, body))
 }
 
-/// The image at url as a data: URI the reader can show offline, or None.
+/// Claude names pictures by Commons search words instead of URLs, since URLs it recalls are often wrong.
+/// Returns the best hit's thumbnail URL (SVGs come back rendered as PNG).
+fn commons_thumb(query: &str) -> Option<String> {
+    let url = format!(
+        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=5&gsrsearch={}&prop=imageinfo&iiprop=url|mime&iiurlwidth={}",
+        percent_encode(&format!("{query} filetype:bitmap|drawing")),
+        IMG_THUMB_PX
+    );
+    let body: Value = ureq::get(&url)
+        .timeout(IMG_TIMEOUT)
+        .set("user-agent", "claudechat/0.1 (e-reader relay)")
+        .call()
+        .ok()?
+        .into_string()
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())?;
+    let mut pages: Vec<&Value> = body["query"]["pages"].as_object()?.values().collect();
+    pages.sort_by_key(|p| p["index"].as_u64().unwrap_or(u64::MAX));
+    pages.iter().find_map(|p| p["imageinfo"][0]["thumburl"].as_str().map(String::from))
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The image at url (or found for a commons: search) as a data: URI the reader can show offline, or None.
 fn fetch_image(url: &str) -> Option<String> {
+    let resolved;
+    let url = match url.strip_prefix("commons:") {
+        Some(query) => {
+            resolved = commons_thumb(query.trim())?;
+            resolved.as_str()
+        }
+        None => url,
+    };
     let (mime, body) = image_candidates(url).iter().find_map(|u| download(u))?;
     Some(format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(body)))
 }
@@ -387,7 +425,7 @@ fn fetch_image(url: &str) -> Option<String> {
 /// The reader is offline from the web: images are fetched here and embedded; ones that fail are dropped.
 fn inline_images(html: &str) -> String {
     static IMG: OnceLock<Regex> = OnceLock::new();
-    let img = regex(&IMG, r#"(?i)<img\b[^>]*?\bsrc=["'](https?://[^"']+)["'][^>]*>"#);
+    let img = regex(&IMG, r#"(?i)<img\b[^>]*?\bsrc=["']((?:https?|commons):[^"']+)["'][^>]*>"#);
     let mut urls: Vec<String> = Vec::new();
     for c in img.captures_iter(html) {
         if !urls.contains(&c[1].to_string()) {
