@@ -1,18 +1,7 @@
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  width="24"
-  height="24"
-  viewBox="0 0 24 24"
-  fill="none"
-  stroke="#000000"
-  stroke-width="2"
-  stroke-linecap="round"
-  stroke-linejoin="round"
-  class="icon icon-tabler icons-tabler-outline icon-tabler-battery-3"
->
-  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-  <path d="M6 7h11a2 2 0 0 1 2 2v.5a.5 .5 0 0 0 .5 .5a.5 .5 0 0 1 .5 .5v3a.5 .5 0 0 1 -.5 .5a.5 .5 0 0 0 -.5 .5v.5a2 2 0 0 1 -2 2h-11a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2" />
-  <path d="M7 10l0 4" />
-  <path d="M10 10l0 4" />
-  <path d="M13 10l0 4" />
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2.75" y="7" width="16.5" height="10" rx="2.25"/>
+  <path d="M20.5 10h.25a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-.25z" fill="#000000" stroke="none"/>
+  <rect x="4.75" y="9" width="2.5" height="6" rx=".6" fill="#000000" stroke="none"/>
+  <rect x="8" y="9" width="2.5" height="6" rx=".6" fill="#000000" stroke="none"/>
+  <rect x="11.25" y="9" width="2.5" height="6" rx=".6" fill="#000000" stroke="none"/>
 </svg>
