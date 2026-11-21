@@ -11,6 +11,7 @@ local Device = require("device")
 if not Device:isKobo() or not Device:hasWifiToggle() then return end
 
 local BD = require("ui/bidi")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
@@ -174,6 +175,11 @@ local function stopListening(state)
     UIManager:unschedule(state.tick)
 end
 
+-- Lets the Shelf animate its Wi-Fi icon while the list looks for networks.
+local function setScanning(active)
+    UIManager:broadcastEvent(Event:new("NetworkScanning", active))
+end
+
 -- Fingerprint of what the list shows, so the panel is only redrawn when something visible changed.
 local function signature(state)
     local parts = {}
@@ -238,6 +244,7 @@ local function showList(mgr, opts)
     local stock_close = widget.onCloseWidget
     widget.onCloseWidget = function(w)
         stopListening(state)
+        setScanning(false)
         if open_list == state then open_list = nil end
         return stock_close(w)
     end
@@ -250,12 +257,14 @@ local function showList(mgr, opts)
         if changed then repaint(state) end
         local limit = state.owns_connection and LISTEN_S or SCAN_S
         if time.to_s(time.now() - state.start) >= limit then
-            return stopListening(state)
+            stopListening(state)
+            return setScanning(false)
         end
         UIManager:scheduleIn(TICK_S, state.tick)
     end
     open_list = state
     UIManager:show(widget)
+    setScanning(true)
     UIManager:nextTick(state.tick)
 end
 

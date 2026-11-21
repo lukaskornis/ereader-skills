@@ -61,6 +61,9 @@ local MAX_SCALED_COVERS = 64
 -- Same edge strip as KOReader's DSWIPE_ZONE_LEFT_EDGE / RIGHT_EDGE.
 local EDGE_RATIO = 1 / 8
 local LEVEL_SECONDS = 1.5
+local WIFI_FRAMES = { "wifi-0", "wifi-1", "wifi-2", "wifi" }
+local WIFI_FRAME_SECONDS = 0.5
+local WIFI_BUSY_CAP_SECONDS = 30
 
 -- Scaled covers outlive the widget: the file manager, and the shelf with it, is rebuilt after every book.
 -- Scaling was most of the shelf's paint time (about 140 ms a page).
@@ -125,6 +128,7 @@ function ShelfWidget:init()
     self.send_tick = function() self:sendTick() end
     self.clock_tick = function() self:clockTick() end
     self.level_hide = function() self:hideLevel() end
+    self.wifi_tick = function() self:wifiTick() end
     self.covers = {}
     self.ges_events = {
         Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
@@ -235,8 +239,8 @@ function ShelfWidget:buildStatus()
         add(self:headerButton(self:icon(self.sort_mode == "new" and "sparkles" or "history", 14),
             function() self:setSort(self.sort_mode == "new" and "read" or "new") end))
     end
-    add(self:headerButton(self:icon(NetworkMgr:isWifiOn() and "wifi" or "wifi-off", 14),
-        function() self:togglePopup("wifi") end))
+    self.wifi_icon = FrameContainer:new{ padding = 0, bordersize = 0, self:icon(self:wifiIconName(), 14) }
+    add(self:headerButton(self.wifi_icon, function() self:togglePopup("wifi") end))
     if Device:hasFrontlight() then
         add(self:headerButton(self:icon("sun", 14), function() self:togglePopup("light") end))
     end
@@ -1314,12 +1318,66 @@ function ShelfWidget:toggleWifi()
     end
 end
 
+function ShelfWidget:wifiIconName()
+    if self.wifi_frame then return WIFI_FRAMES[self.wifi_frame] end
+    return NetworkMgr:isWifiOn() and "wifi" or "wifi-off"
+end
+
+-- Only the header icon is swapped and refreshed (fast waveform), so the animation costs one small region a frame.
+function ShelfWidget:refreshWifiIcon(mode)
+    local holder = self.wifi_icon
+    if not (holder and holder.dimen) then return end
+    holder[1] = self:icon(self:wifiIconName(), 14)
+    UIManager:setDirty(self, mode, holder.dimen)
+end
+
+-- NetworkSetting's close and every connect outcome clear pending_connection, failures included, which send no event.
+function ShelfWidget:wifiBusy()
+    return NetworkMgr.pending_connection or self.wifi_scanning
+end
+
+function ShelfWidget:startWifiAnimation()
+    if self.wifi_frame then return end
+    self.wifi_frame = 1
+    self.wifi_busy_since = os.time()
+    self:refreshWifiIcon("fast")
+    UIManager:scheduleIn(WIFI_FRAME_SECONDS, self.wifi_tick)
+end
+
+function ShelfWidget:stopWifiAnimation(repaint)
+    UIManager:unschedule(self.wifi_tick)
+    if not self.wifi_frame then return end
+    self.wifi_frame = nil
+    if repaint then self:refreshWifiIcon("ui") end
+end
+
+function ShelfWidget:wifiTick()
+    if not self:wifiBusy() or os.time() - self.wifi_busy_since > WIFI_BUSY_CAP_SECONDS then
+        return self:stopWifiAnimation(true)
+    end
+    self.wifi_frame = self.wifi_frame % #WIFI_FRAMES + 1
+    self:refreshWifiIcon("fast")
+    UIManager:scheduleIn(WIFI_FRAME_SECONDS, self.wifi_tick)
+end
+
+function ShelfWidget:onNetworkConnecting()
+    self:startWifiAnimation()
+end
+
+-- Sent by patch-network-list while its list polls for scan results.
+function ShelfWidget:onNetworkScanning(active)
+    self.wifi_scanning = active
+    if active then self:startWifiAnimation() end
+end
+
 function ShelfWidget:onNetworkConnected()
+    self:stopWifiAnimation(false)
     self:readNetworkName()
     self:refresh()
 end
 
 function ShelfWidget:onNetworkDisconnected()
+    self:stopWifiAnimation(false)
     self:refresh()
 end
 
@@ -1371,6 +1429,7 @@ end
 function ShelfWidget:onCloseWidget()
     UIManager:unschedule(self.clock_tick)
     UIManager:unschedule(self.level_hide)
+    UIManager:unschedule(self.wifi_tick)
     self:stopSend()
     for _, bb in pairs(self.covers) do
         if bb then bb:free() end
