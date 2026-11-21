@@ -12,4 +12,9 @@ while ! mountpoint -q /mnt/onboard; do
 	[ $i -gt 240 ] && exit 0
 	usleep 500000
 done
+# The guard first: a change left unconfirmed when the device went down is reverted before KOReader starts.
+if [ -f /mnt/onboard/.adds/guard/guard.sh ]; then
+	/bin/sh /mnt/onboard/.adds/guard/guard.sh boot
+	setsid /bin/sh /mnt/onboard/.adds/guard/guard.sh keep </dev/null >/dev/null 2>&1 &
+fi
 [ -f /mnt/onboard/.adds/koboot/koboot.sh ] && exec /bin/sh /mnt/onboard/.adds/koboot/koboot.sh

@@ -10,7 +10,7 @@ Needs KFMon (https://github.com/NiLuJe/kfmon, launches KOReader from the `koread
 | Here | On the Kobo | Job |
 |---|---|---|
 | `rootfs/99-koboot.rules` | `/etc/udev/rules.d/` | Runs the launcher on `mmcblk0` events |
-| `rootfs/koboot-launch.sh` | `/usr/local/koboot/` (755) | Once per boot (`/tmp/koboot.once`), detaches, waits for `/mnt/onboard`, runs the onboard script if it exists |
+| `rootfs/koboot-launch.sh` | `/usr/local/koboot/` (755) | Once per boot (`/tmp/koboot.once`), detaches, waits for `/mnt/onboard`, runs `guard.sh boot` and starts `guard.sh keep` if the guard is installed (see `guard/guard.md`), then the onboard script if it exists |
 | `onboard/koboot.sh` | `/mnt/onboard/.adds/koboot/` | The logic below |
 | `onboard/tap-wait.lua` | same | Grabs the touchscreen (EVIOCGRAB) for N ms; exit 0 on a touch. Holds the grab until the finger lifts, so Nickel never sees the tap. Run with KOReader's luajit |
 | `onboard/toggle.sh` | same | Flips the `SKIP` flag; turning on also clears `crashes` |

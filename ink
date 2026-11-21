@@ -18,23 +18,28 @@ Usage: ink [-d DEVICE] <command> [args]
   sh CMD...                    run a shell command on the device; under an agent, output over 150 lines is cut (INK_ALL=1 lifts it)
   eval CODE | -                run Lua inside the running KOReader, print the result (needs the ink-eval patch)
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
-  install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
+  install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all);
+                               guarded: the device reverts the change itself unless SSH and a screenshot work after
+  guard install|status|heal|commit|net  the device-side self-heal (guard/guard.md)
   type                         type on the reader with this keyboard (typewriter plugin); Ctrl-C ends
   find                         rescan the subnet for the device
 
 Devices live in ~/.config/ink/devices.json. SSH needs KOReader's SSH server
 (port 2222) running on the device, or any dropbear it left behind.
 """
+import contextlib
 import hashlib
 import io
 import json
 import os
+import re
 import stat
 import shlex
 import struct
 import subprocess
 import sys
 import tarfile
+import time
 import zlib
 from compression import zstd
 from concurrent.futures import ThreadPoolExecutor
@@ -148,6 +153,9 @@ class Device:
 
     def connect(self, rescan=False):
         marker_test = " || ".join(f"(test -d {p['marker']} && echo {n})" for n, p in PLATFORMS.items())
+        # Marks ink as active, so the guard's Wi-Fi keeper acts only while someone develops on the device.
+        marker_test += "".join(f"; touch {os.path.dirname(p['koreader'])}/guard/dev 2>/dev/null"
+                               for p in PLATFORMS.values())
         cached = None if rescan else _read(self.ip_cache)
         # The pinned host key makes the platform probe double as the "is it still our reader" check.
         tried = bool(cached and _pinned_keys().get(self.alias))
@@ -251,6 +259,14 @@ def to_gray_row(line, bpp, width, inverted):
 
 
 SHOT_MAX = 400
+GUARD_ARM_S = 120
+GUARD_NET_ARM_S = 300
+# Longer than restore-wifi-async.sh waits before it gives up and turns Wi-Fi off again.
+WIFI_STEADY_S = 45
+# A change that replaces NetworkMgr methods or drives wpa_supplicant or dropbear can cut ink's only link.
+NET_TOUCH = re.compile(rb"NetworkMgr\s*[.:]\s*\w+\s*=\s*function|function\s+NetworkMgr\s*[.:]|wpa_cli|wpa_supplicant"
+                       rb"|dropbear|enable-wifi|restore-wifi|obtain-ip")
+NET_SETTING = re.compile(r"wifi|wlan|network|ssh", re.I)
 SH_LINES = 150
 SH_FULL = "/tmp/ink-sh-full.txt"
 
@@ -483,6 +499,8 @@ def install_files(what):
         for n in sorted(os.listdir(HERE)):
             if n.startswith("patch-") and n.endswith(".lua"):
                 files["patches/2-" + n[len("patch-"):]] = os.path.join(HERE, n)
+        # Stage 1 and sorted first, so it runs before every other patch.
+        files["patches/1-0-guard.lua"] = os.path.join(HERE, "guard", "patch-guard.lua")
     return files
 
 
@@ -510,6 +528,12 @@ def cmd_install(dev, args):
     if have == wanted:
         print(f"{what} up to date")
         return
+    changed = sorted(r for r in wanted if have.get(r) != wanted[r]) + sorted(r for r in have if r not in wanted)
+    net = [r for r in changed if r in files and NET_TOUCH.search(open(files[r], "rb").read())]
+    guarded = guard_ready(dev, net, "install")
+    if guarded:
+        parts = (["plugins/shelf.koplugin"] if what != "patches" else []) + (["patches"] if patches else [])
+        guard(dev, "arm", str(GUARD_NET_ARM_S if net else GUARD_ARM_S), *parts)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for rel, local in files.items():
@@ -517,15 +541,154 @@ def cmd_install(dev, args):
     clear = "rm -rf plugins/shelf.koplugin && " if what != "patches" else ""
     dev.run(f"cd {dev.paths['koreader']} && {clear}mkdir -p patches plugins && tar xf -",
             stdin=buf.getvalue(), binary=True)
-    changed = sorted(r for r in wanted if have.get(r) != wanted[r]) + sorted(r for r in have if r not in wanted)
-    print(f"installed {what}: {len(changed)} file(s) changed")
+    print(f"installed {what}: {len(changed)} file(s) changed" + (f"; touches networking: {', '.join(net)}" if net else ""))
     if not koreader_running(dev):
-        print("KOReader is not running; it picks the change up on next start")
+        if guarded:
+            guard(dev, "commit")
+        print("KOReader is not running; it picks the change up on next start (not verified)")
         return
     require_launch(dev)
-    stop_koreader(dev)
-    start_koreader(dev)
-    print("ok restart")
+    if not guarded:
+        stop_koreader(dev)
+        start_koreader(dev)
+        print("ok restart")
+        return
+    guard_verify(dev, lambda: (stop_koreader(dev), start_koreader(dev)), bool(net), GUARD_NET_ARM_S if net else GUARD_ARM_S)
+    gone = [r for r in patches if r in wanted and r != "patches/1-0-guard.lua"
+            and dev.run(f"test -f {dev.paths['koreader']}/{r} || echo gone", check=False).stdout.strip()]
+    if not gone:
+        print("ok restart")
+        return
+    if "never settled" in dev.run(f"tail -n 3 {guard_dir(dev)}/guard.log", check=False).stdout:
+        die(f"KOReader crash-looped, so the guard moved out every patch: {', '.join(gone)}; "
+            "remove the bad one here, then `ink install patches` again")
+    die(f"patch failed to apply and was quarantined: {', '.join(gone)}; see `ink log`")
+
+
+def guard_dir(dev):
+    return os.path.dirname(dev.paths["koreader"]) + "/guard"
+
+
+def guard(dev, *args):
+    return dev.run(f"sh {guard_dir(dev)}/guard.sh " + " ".join(shlex.quote(a) for a in args), check=False).stdout.strip()
+
+
+def guard_ready(dev, net, what):
+    """True when the device can undo the change by itself; refuses networking changes without it."""
+    if dev.run(f"test -f {guard_dir(dev)}/guard.sh && echo yes", check=False).stdout.strip() == "yes":
+        return True
+    if net and not os.environ.get("INK_NO_GUARD"):
+        die(f"refusing to {what} a networking change without the guard on the device: run `ink guard install` "
+            "first (INK_NO_GUARD=1 overrides)")
+    print("warning: no guard on the device (`ink guard install`); a bad change can lock ink out", file=sys.stderr)
+    return False
+
+
+def ssh_back(dev, secs):
+    """Waits for SSH, rescanning: after a Wi-Fi cycle or a reboot the device may have a new address."""
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if dev.ip and dev.run("echo ok", check=False).stdout.strip() == "ok":
+            return True
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                dev.connect(rescan=True)
+            return True
+        except SystemExit:
+            time.sleep(3)
+    return False
+
+
+WIFI_CYCLE_LOG = "/tmp/ink-wifi-cycle"
+
+
+def wifi_cycle(dev):
+    """Turns Wi-Fi off and on through KOReader's own NetworkMgr, the path a bad network patch breaks. The device logs
+    each step, so ink judges by that log, not by when SSH happens to drop: Wi-Fi must log off (radio really down),
+    then on, then SSH must stay up for WIFI_STEADY_S. A Wi-Fi-on that returns at once and gives up later
+    (restore-wifi-async) once passed a check that went by SSH timing alone."""
+    code = ("local UIManager = require('ui/uimanager') local NetworkMgr = require('ui/network/manager') "
+            f"local function note(s) local f = io.open('{WIFI_CYCLE_LOG}', 'a') f:write(s, '\\n') f:close() end "
+            "UIManager:scheduleIn(1, function() NetworkMgr:turnOffWifi(function() "
+            "note('off ' .. tostring(NetworkMgr:isWifiOn() and true or false)) "
+            "UIManager:scheduleIn(3, function() NetworkMgr:turnOnWifi() note('on') end) end) end) return 'cycling'")
+    dev.run(f"rm -f {WIFI_CYCLE_LOG}", check=False)
+    if eval_lua(dev, code) != "cycling":
+        return "no ink eval on the device, so Wi-Fi off and on could not be tested"
+    steps = []
+    reached = False
+    end = time.monotonic() + 120
+    while time.monotonic() < end and "on" not in steps:
+        r = dev.run(f"cat {WIFI_CYCLE_LOG} 2>/dev/null; echo end", check=False)
+        if r.returncode == 0 and r.stdout.strip().endswith("end"):
+            steps = r.stdout.strip().splitlines()[:-1]
+            reached = True
+        else:
+            reached = False
+            ssh_back(dev, 10)
+        time.sleep(2)
+    if not reached:
+        return "SSH did not come back within 120 s of Wi-Fi off and on"
+    if steps != ["off false", "on"]:
+        return f"Wi-Fi off and on did not both run (device log: {', '.join(steps) or 'empty'})"
+    end = time.monotonic() + WIFI_STEADY_S
+    while time.monotonic() < end:
+        if dev.run("echo ok", check=False).stdout.strip() != "ok":
+            return f"Wi-Fi came back, then dropped again within {WIFI_STEADY_S} s"
+        time.sleep(3)
+    return None
+
+
+def guard_verify(dev, restart, net_test, armed_s):
+    """Commits the armed change once KOReader restarts, a screenshot works and, for networking changes, SSH
+    survives Wi-Fi off and on. Otherwise waits for the device to revert it on its own, then fails."""
+    problem = None
+    try:
+        restart()
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_shot(dev, [f"/tmp/ink_{dev.name}_guard.png"])
+    except SystemExit:
+        problem = "KOReader or the screenshot failed after the change"
+    if not problem and net_test:
+        problem = wifi_cycle(dev)
+    if not problem and guard(dev, "commit") == "committed":
+        return
+    # A commit lost with the link once printed "ok" while the device went on to revert the change.
+    problem = problem or "the link dropped before the commit reached the device"
+    print(f"{problem}; the device reverts the change by itself within {armed_s} s, waiting", file=sys.stderr)
+    end = time.monotonic() + armed_s + 180
+    while time.monotonic() < end:
+        if ssh_back(dev, max(1, end - time.monotonic())) and guard(dev, "status").startswith("idle"):
+            last = guard(dev, "status").splitlines()[-1:]
+            die(f"{problem}; reverted by the guard: {last[0] if last else 'see guard.log'}")
+        time.sleep(5)
+    die(f"{problem}; the device did not come back within {armed_s + 180} s")
+
+
+def cmd_guard(dev, args):
+    sub = args[0] if args else "status"
+    if sub == "install":
+        d = guard_dir(dev)
+        with open(os.path.join(HERE, "guard", "guard.sh"), "rb") as f:
+            dev.run(f"mkdir -p {d} && cat > {d}/guard.sh && chmod 755 {d}/guard.sh", stdin=f.read(), binary=True)
+        with open(os.path.join(HERE, "guard", "patch-guard.lua"), "rb") as f:
+            dev.run(f"mkdir -p {dev.paths['koreader']}/patches && cat > {dev.paths['koreader']}/patches/1-0-guard.lua",
+                    stdin=f.read(), binary=True)
+        if dev.platform == "kobo":
+            # The koboot launcher runs `guard.sh boot` once per boot, before koboot.sh; it works without koboot.sh too.
+            with open(os.path.join(HERE, "koboot", "rootfs", "koboot-launch.sh"), "rb") as f:
+                dev.run("mkdir -p /usr/local/koboot && cat > /usr/local/koboot/koboot-launch.sh && "
+                        "chmod 755 /usr/local/koboot/koboot-launch.sh", stdin=f.read(), binary=True)
+            with open(os.path.join(HERE, "koboot", "rootfs", "99-koboot.rules"), "rb") as f:
+                dev.run("cat > /etc/udev/rules.d/99-koboot.rules", stdin=f.read(), binary=True)
+            # The Wi-Fi keeper starts at boot; start it now too. A second start exits at once.
+            dev.run(f"setsid /bin/sh {d}/guard.sh keep </dev/null >/dev/null 2>&1 &")
+        dev.run("sync")
+        print("guard installed")
+    elif sub in ("status", "heal", "commit", "net"):
+        print(guard(dev, *args))
+    else:
+        die("guard takes install, status, heal, commit or net")
 
 
 def cmd_log(dev, args):
@@ -545,7 +708,7 @@ def stop_koreader(dev):
                 f"tr '\\0' '\\n' </proc/$p/environ | grep -E '^({env})=' >/tmp/ink-koenv.new; "
                 # A reader started without Nickel's env (e.g. by KFMon) must not overwrite a good copy.
                 f"grep -q KO_DONT_GRAB_INPUT /tmp/ink-koenv.new && mv /tmp/ink-koenv.new /tmp/ink-koenv; ") if env else ""
-    dev.run(save_env +
+    dev.run(save_env + f"rm -f {guard_dir(dev)}/starts; "
             f"for p in $(pgrep -f '{dev.paths['loop']}'); do kill -KILL $p; done; "
             "for p in $(pgrep -f '[r]eader.lua'); do kill -TERM $p; done; killall -TERM luajit 2>/dev/null; "
             # TERM lets KOReader save settings and book position; it exits in ~0.8 s.
@@ -622,14 +785,24 @@ def cmd_change(dev, op, args):
     if len(args) != needed:
         die("set needs KEY VALUE" if op == "set" else "unset needs KEY")
     # KOReader rewrites its settings on exit, so it must be down while we edit.
+    net = bool(NET_SETTING.search(args[0]))
+    guarded = net and guard_ready(dev, True, "set")
     was_running = koreader_running(dev)
     if was_running:
         require_launch(dev)
         stop_koreader(dev)
+    if guarded:
+        guard(dev, "arm", str(GUARD_NET_ARM_S), "settings.reader.lua")
     print(run_settings(dev, op, *args), end="")
-    if was_running:
+    if not was_running:
+        if guarded:
+            guard(dev, "commit")
+        return
+    if guarded:
+        guard_verify(dev, lambda: start_koreader(dev), True, GUARD_NET_ARM_S)
+    else:
         start_koreader(dev)
-        print("ok restart")
+    print("ok restart")
 
 
 def cmd_awake(dev, args):
@@ -706,7 +879,7 @@ def main():
         "hold": lambda d, a: cmd_gesture(d, "hold", a),
         "swipe": lambda d, a: cmd_gesture(d, "swipe", a),
         "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "type": cmd_type,
-        "install": cmd_install,
+        "install": cmd_install, "guard": cmd_guard,
     }
     if command not in handlers:
         die(f"unknown command {command}; run `ink help`")

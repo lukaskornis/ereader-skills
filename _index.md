@@ -14,6 +14,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koreader-patches.md` | Writing user patches or plugins: stages, menu items, refresh, busybox gotchas |
 | `koreader-redraw.md` | How KOReader repaints and refreshes: setDirty, modes, promotion, e-ink settings, measured timings. Read before uimanager.lua |
 | `typewriter/typewriter.md` | The typewriter: type on the Kobo with the Mac keyboard (`ink type`), plugin, relay, latency |
+| `guard/guard.md` | Self-heal: a bad patch, plugin or setting is reverted by the device itself (timer, boot hook, boot crash guard), Wi-Fi and SSH brought back and kept up; read before any networking change |
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |
 | `claudechat/claudechat.md` | Claude chat on the reader: Mac relay on the subscription, chats as books, steering links, ask about selected text |
 | `wordsearch/wordsearch.md` | The Word search plugin: four board sizes, swipe-to-snap, saved board, Mac logic test |
@@ -59,6 +60,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ink find` | Rescan the /24 subnet when the IP changed |
 | `ink eval CODE` | Run Lua inside the running KOReader and print the result; a bare expression prints its value; wrap a statement in `do ... end`; `-` reads stdin. 0.2 s. Needs `patches/2-ink-eval.lua` (`ink install patches`) |
 | `ink type` | Type on the reader with this keyboard; the typewriter page opens on the first key. Ctrl-C ends. See `typewriter/typewriter.md` |
+| `ink guard install\|status\|heal\|commit\|net` | The device-side self-heal; `install` and network `set` arm it and commit only after SSH and a screenshot work. See `guard/guard.md` |
 | `ink reload NAME [DIR]` | Push the local plugin folder DIR (optional), reload plugin NAME's Lua modules in place, reopen the file manager (or the book), return once painted. 2.0 s, against 7 s for push plus restart |
 
 ### Speed (Kobo, 2026-11-15)

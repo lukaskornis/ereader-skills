@@ -36,5 +36,8 @@ README step 3 is the short path. What the reference Kobo uses:
 ## Boot into KOReader (verified 2026-11-16)
 - `koboot/koboot.md`: a udev rule starts KOReader through KFMon IPC after each boot, with a 3 s tap-to-cancel band, a two-strike crash guard, a `SKIP` flag and a NickelMenu toggle. With Nickel up, an IPC launch gets Nickel's env like a tap on `koreader.png`. Tap cancel and exit-to-Nickel still need a hand check.
 
+## Self-heal (2026-11-21)
+- `guard/guard.md`: ink changes are reverted by the device unless confirmed; Wi-Fi falls back to every saved network. Nickel's `wpa_supplicant.conf` keeps only one network enabled, and KOReader's `restore-wifi-async.sh` path (auto restore) only uses the conf, so after a reboot or wake it can stay offline; the guard's keeper (`guard.sh keep`) brings Wi-Fi back over every saved network within about a minute, while KOReader runs and only within an hour of ink's last use.
+
 ## Not built for Kobo yet
 - `ink awake`: Kobo has no powerd. KOReader's AutoSuspend plugin owns sleep there (`auto_suspend_timeout_seconds`, 900 now).
