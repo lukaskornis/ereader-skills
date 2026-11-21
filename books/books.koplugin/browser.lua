@@ -155,8 +155,10 @@ function Browser:buildHome()
     local inner_w = self.width - 2 * pad
     local body = VerticalGroup:new{ align = "left" }
     table.insert(body, VerticalSpan:new{ width = self:px(8) })
-    local search = HorizontalGroup:new{ align = "center", self:icon("search", 12), HorizontalSpan:new{ width = self:px(5) },
-        self:text("Search title or author", 10.5, "serif", inner_w - self:px(30), GREY) }
+    local search_w = inner_w - 2 * self:px(8) - 2 * self.line_w
+    local search = LeftContainer:new{ dimen = Geom:new{ w = search_w, h = self:px(14) },
+        HorizontalGroup:new{ align = "center", self:icon("search", 12), HorizontalSpan:new{ width = self:px(5) },
+            self:text("Search title or author", 10.5, "serif", search_w - self:px(20), GREY) } }
     table.insert(body, HorizontalGroup:new{ HorizontalSpan:new{ width = pad },
         self:tappable(search, function() self:askSearch() end, {
             bordersize = self.line_w, radius = self:px(12), pad_x = self:px(8), pad_y = self:px(6.5),
@@ -348,7 +350,7 @@ function Browser:rebuild()
         body = self:buildHome()
         footer = VerticalSpan:new{ width = 0 }
         self.body_rect = Geom:new{ x = 0, y = header_h, w = self.width, h = self.height - header_h }
-        self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE,
+        self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE, width = self.width, height = self.height,
             dimen = Geom:new{ w = self.width, h = self.height }, VerticalGroup:new{ align = "left", header, body } }
         return
     end
@@ -356,7 +358,7 @@ function Browser:rebuild()
     body = self:buildBody(body_h)
     footer = self:buildFooter() -- paging is known now
     self.body_rect = Geom:new{ x = 0, y = header_h, w = self.width, h = body_h }
-    self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE,
+    self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE, width = self.width, height = self.height,
         dimen = Geom:new{ w = self.width, h = self.height },
         VerticalGroup:new{ align = "left", header, TopContainer:new{ dimen = Geom:new{ w = self.width, h = body_h }, body }, footer } }
 end
