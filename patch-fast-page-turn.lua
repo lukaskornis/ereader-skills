@@ -11,8 +11,6 @@ if not Device:hasEinkScreen() then return end
 
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
-local ReaderRolling = require("apps/reader/modules/readerrolling")
-local ReaderPaging = require("apps/reader/modules/readerpaging")
 local MenuSorter = require("ui/menusorter")
 local Dispatcher = require("dispatcher")
 local Notification = require("ui/widget/notification")
@@ -77,10 +75,35 @@ local function wrapPageTurn(module)
         return result
     end
 end
-wrapPageTurn(ReaderRolling)
-wrapPageTurn(ReaderPaging)
-ReaderRolling.onToggleFastPageTurn = onToggleFastPageTurn
-ReaderPaging.onToggleFastPageTurn = onToggleFastPageTurn
+local function patchReaderModule(module)
+    wrapPageTurn(module)
+    module.onToggleFastPageTurn = onToggleFastPageTurn
+end
+
+-- The reader modules are patched when the reader first loads them, not here: requiring them at startup cost
+-- about 0.3 s on the Aura ONE when KOReader opens on the Shelf. A loader in front of the file searchers loads
+-- the file itself (a nested require of the same name would hit Lua's loop guard) and patches it.
+local reader_modules = {
+    ["apps/reader/modules/readerrolling"] = true,
+    ["apps/reader/modules/readerpaging"] = true,
+}
+for name in pairs(reader_modules) do
+    if package.loaded[name] then
+        patchReaderModule(package.loaded[name])
+        reader_modules[name] = nil
+    end
+end
+table.insert(package.loaders, 1, function(name)
+    if not reader_modules[name] then return nil end
+    reader_modules[name] = nil
+    local path = package.searchpath(name, package.path)
+    if not path then return nil end
+    return function()
+        local module = dofile(path)
+        patchReaderModule(module)
+        return module
+    end
+end)
 
 local TURN_WINDOW = time.s(0.3)
 local last_turn_refresh = 0

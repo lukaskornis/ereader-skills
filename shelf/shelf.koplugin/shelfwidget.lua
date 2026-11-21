@@ -890,6 +890,7 @@ function ShelfWidget:rebuild()
     self:scheduleClock()
     local covers = self.view == "covers"
     local top = VerticalGroup:new{ align = "left", header, self:hline() }
+    self.top_group, self.header_hits = top, header_hits
     if self.show_apps then
         -- No hero or strip.
     elseif covers then
@@ -1416,9 +1417,23 @@ function ShelfWidget:scheduleClock()
     UIManager:scheduleIn(Clock.secondsToNextMinute(), self.clock_tick)
 end
 
--- The rebuild schedules the next tick.
+-- Only the header (clock, battery) is rebuilt and swapped in; the rest of the page stays as it is.
 function ShelfWidget:clockTick()
-    self:rebuild()
+    local top = self.top_group
+    if not top then return self:refresh() end
+    local old = {}
+    for _, hit in ipairs(self.header_hits) do old[hit] = true end
+    local kept = {}
+    for _, hit in ipairs(self.hits) do
+        if not old[hit] then table.insert(kept, hit) end
+    end
+    self.hits = {}
+    top[1] = self:buildHeader()
+    self.header_hits = self.hits
+    for _, hit in ipairs(self.header_hits) do table.insert(kept, hit) end
+    self.hits = kept
+    top:resetLayout()
+    self:scheduleClock()
     UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = 0, w = self.width, h = self.header_h })
 end
 
