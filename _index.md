@@ -18,6 +18,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |
 | `claudechat/claudechat.md` | Claude chat on the reader: Mac relay on the subscription, chats as books, steering links, ask about selected text |
 | `wordsearch/wordsearch.md` | The Word search plugin: four board sizes, swipe-to-snap, saved board, Mac logic test |
+| `chess/chess.md` | The Chess plugin: bot with eight levels, two players, dithered board, Mac logic test |
 | `shelf/shelf.md` | The Shelf plugin: library home screen with covers, tiles or names |
 | `sleepquote/sleepquote.md` | The Sleep screen plugin: picture (eye by default or a chosen one), battery percent and a balanced pick of highlights from recent books; Shelf Sleep tile |
 | `patch-cpu-performance.lua` | KOReader user patch, installed as `patches/2-cpu-performance.lua` on Kobo and Kindle: full CPU clock, with a Settings > Device > Full CPU speed toggle (off: interactive on Kobo, ondemand on Kindle); skipped without a writable governor |
