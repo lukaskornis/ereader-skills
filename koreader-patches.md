@@ -13,6 +13,7 @@ Applies to the Kindle and the Kobo. Verified on KOReader v2026.07.1.
 - The first digit picks the stage: 0 once after an update, 1 early (before the UI), 2 late (UIManager ready, before FileManager or ReaderUI opens), 8 before exit, 9 on exit. Any other digit never runs, with no error (2026-11-15).
 - Patch a module by requiring it and replacing a method on the class table. Instances inherit it through the metatable.
 - The guard (`guard/guard.md`) runs first as `patches/1-0-guard.lua`: a failing patch is quarantined, two unsettled starts in a row quarantine all others, and every `ink install` is reverted by the device unless SSH and a screenshot work after. A patch that touches NetworkMgr, wpa_supplicant or dropbear is refused without the guard and gets a Wi-Fi off/on test.
+- `patch-fast-wifi.lua` (Kobo): Wi-Fi on runs enable-wifi.sh and obtain-ip.sh in the background and hands KOReader's saved networks to wpa_supplicant without a scan; stock turnOnWifi takes over after 15 s or on any error. Connected in 11 s with the UI live, against 33 s frozen on stock (2026-11-21). Never route Wi-Fi-on through restore-wifi-async.sh: it only tries Nickel's networks (guard.md, "The Wi-Fi lockout").
 - A patch error shows an "Error applying patch" box and the rest of that patch is skipped. Always check `ink log` after `ink restart`.
 
 ## Adding a menu item
