@@ -33,7 +33,9 @@ keeps the boot patch current.
    60 minutes of ink's last connection (every connection touches `guard/dev`). After 60 s down it runs
    `guard.sh net`; while no saved network is in range it retries after 2, 4, then every 8 minutes. It stands aside
    while a change is armed, so a patch that breaks Wi-Fi still fails ink's check and gets reverted. Outside that
-   hour it does nothing, and the owner's Wi-Fi off stays off.
+   hour it does nothing, and the owner's Wi-Fi off stays off. Wi-Fi turned off by hand in KOReader stays off during
+   the hour too: `patch-wifi-auto-off.lua` leaves `guard/wifi-off`, the keeper stands aside while it exists, and the
+   next connection removes it. The auto-off (Wi-Fi unused) leaves no marker and never acts within the hour.
 6. The owner is told once, on screen, after the next settled start ("Guard: Reverted the last change ...").
 
 ink never blocks on a lost link: after a failed check it waits for the device (rescanning, as the address may
@@ -74,7 +76,8 @@ twice at once.
 - Reboot while armed, plus a dummy patch: healed at boot 18 s after the reboot, notice shown once on screen.
   KOReader's own Wi-Fi restore then failed (only Nickel's network is tried); before the keeper that needed a touch.
   With the keeper: SSH back 103 s after the reboot, no touch.
-- Wi-Fi turned off by hand in KOReader: the keeper brought it back after 90 s.
+- Wi-Fi turned off by hand in KOReader: the keeper brought it back after 90 s. Changed 2026-11-21 at the owner's
+  request: a hand-off now stays off (`guard/wifi-off`).
 - Wi-Fi off with `guard/dev` older than an hour: the keeper did nothing for 100 s, as meant.
 
 ## Limits

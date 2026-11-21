@@ -17,6 +17,7 @@ LOG=$DIR/guard.log
 KEEP_PID=/tmp/guard-keep.pid
 DEV=$DIR/dev
 DEV_WINDOW_MIN=60
+WIFI_OFF=$DIR/wifi-off
 NET_LOCK=/tmp/guard-net.lock
 SSH_PORT=2222
 
@@ -198,7 +199,8 @@ cmd_net() {
 # running (Nickel owns Wi-Fi then). Retries back off from 1 to 8 minutes while no saved network is in range.
 # Also skipped while a change is armed: rescuing Wi-Fi then would let a patch that breaks it pass ink's check.
 # Acts only within DEV_WINDOW_MIN of ink's last connection (ink touches $DEV): outside development the owner's
-# Wi-Fi choices stand.
+# Wi-Fi choices stand. Wi-Fi turned off by hand in KOReader ($WIFI_OFF, written by patch-wifi-auto-off.lua) is one
+# of them, during development too.
 dev_active() { [ -n "$(find "$DEV" -mmin -$DEV_WINDOW_MIN 2>/dev/null)" ]; }
 
 cmd_keep() {
@@ -211,7 +213,7 @@ cmd_keep() {
 	wait=60
 	while :; do
 		sleep 15
-		if ! dev_active || [ -z "$(reader_pid)" ] || [ -f "$PENDING" ] ||
+		if ! dev_active || [ -z "$(reader_pid)" ] || [ -f "$PENDING" ] || [ -f "$WIFI_OFF" ] ||
 			[ "$(cat /sys/power/state-extended 2>/dev/null)" = 1 ]; then
 			down=0
 			continue

@@ -22,7 +22,7 @@ Each item says UNVERIFIED until it was tested on the device; then it gets the da
 3. Bigger crengine cache (applied 2026-11-15): `cre_disk_cache_max_size = 256`, in MB (the default is 64). Reopening a book then skips the re-render.
 4. Cover Browser off (applied 2026-11-15): add coverbrowser to `plugins_disabled`. That gives a much faster file browser and less background work. It goes anyway once the custom shelf plugin exists.
 5. Idle plugins off (applied 2026-11-15): add newsdownloader, wallabag, opds, vocabbuilder, japanese, perceptionexpander, exporter to `plugins_disabled`. Keys are the folder name without `.koplugin`. Keep autosuspend, ssh and statistics.
-6. Wi-Fi (applied 2026-11-15): leave it on during dev sessions, since SSH needs it. `auto_restore_wifi = true` is set so it comes back after a restart.
+6. Wi-Fi (applied 2026-11-15): leave it on during dev sessions, since SSH needs it. `auto_restore_wifi = true` is set so it comes back after a restart. Since 2026-11-21 `patch-wifi-auto-off.lua` turns it off after 2 min unused (never in the dev hour), so standby is no longer blocked while reading.
 
 ## Shell-level checks
 - Governor (2026-11-15): interactive, conservative, ondemand, userspace, powersave and performance are offered, at 396 or 996 MHz. The user patch `patches/2-cpu-performance.lua` (pack copy: `patch-cpu-performance.lua`) sets performance at every KOReader start; Settings > Device > Full CPU speed switches it to interactive at once (setting `cpu_performance`, on by default; verified 2026-11-15). It was stage 1 until the toggle: `G_reader_settings` is nil at stage 1 and survives OTA updates. koreader.sh puts the old governor back on exit. The battery cost is unmeasured.
