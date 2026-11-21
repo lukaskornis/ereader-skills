@@ -24,6 +24,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `patch-fast-page-turn.lua` | KOReader user patch, installed as `patches/2-fast-page-turn.lua` on Kobo and Kindle (e-ink only): page turns use the DU waveform (toggle: reader gear tab, "Page turns: Fast / Quality", or a gesture; Kindle defaults to Quality), and fast swipe bursts are coalesced into one refresh per 0.3 s |
 | `patch-kindle-sleep-screen.lua` | KOReader user patch, installed as `patches/2-kindle-sleep-screen.lua` on Special Offers Kindles: unloads the stock ad screensaver so KOReader (and the Sleep screen plugin) draws the sleep screen |
 | `patch-sharp-ui.lua` | KOReader user patch, installed as `patches/2-sharp-ui.lua` on Kindle only: menus refresh with GC16, SVG icon edges snapped with a steep alpha ramp (grey fringes gone) |
+| `patch-led-signals.lua` | KOReader user patch, installed as `patches/2-led-signals.lua` on Kobo: the power LED blinks while Wi-Fi connects, stays on while a book arrives (Send, `ink push`), flashes on each `ink eval`/`ink sh`; Settings > Device > LED signals; hidden without an LED |
 | `patch-menu-prebuild.lua` | KOReader user patch, installed as `patches/2-menu-prebuild.lua` on Kobo and Kindle: reader menu built right after a book opens |
 | `patch-ink-eval.lua` | Dev-only KOReader user patch, installed as `patches/2-ink-eval.lua` on Kobo and Kindle: lets `ink eval` and `ink reload` run Lua inside the running KOReader, and reports when the UI is idle and the panel done, so `ink time`, `restart`, `reload` and `burst.sh` stop at once |
 | `prof-timers.lua` | `ink -d kobo eval - < prof-timers.lua`: wraps reader close, file manager, `_repaint`, shelf paint and every refresh mode with timers; read `_G.PROF.log` / `_G.PROF.rlog` after the action |
@@ -49,7 +50,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ink time X Y [S=0.6] [--shot OUT]` | Tap, then the seconds to the last paint and to the panel done, timed on the device. With the Kobo hook it returns the moment KOReader is idle (no task due within 0.35 s) and the panel has finished; book open about 2 s wall, was 4 to 5. Without the hook (Kindle) it watches the framebuffer until unchanged for S s; pass 2 for book opens. Gives up after 3 s with no change. `--shot OUT` takes the screenshot after |
 | `ink hold X Y [MS=800]` | Long press |
 | `ink swipe X1 Y1 X2 Y2 [MS=120]` | Swipe; above ~200 ms it reads as a pan, so keep it fast |
-| `ink push FILE… [--to DIR]` | Copy into the documents folder |
+| `ink push FILE… [--to DIR]` | Copy into the documents folder; the LED stays on meanwhile (LED signals patch) |
 | `ink install [shelf\|patches\|all]` | Put the Shelf plugin (`plugins/shelf.koplugin`, replaced whole) and every `patch-X.lua` (as `patches/2-X.lua`, ink-eval included) on the device, then restart if KOReader runs. Compares md5s first: nothing changed means no copy and no restart (0.4 s). Default `all` |
 | `ink log [N]` | Tail of KOReader's crash.log, which is also its stdout log |
 | `ink restart` | Restart KOReader; returns once the first screen is painted and the panel done (3.4 s on the Kobo with the hook, 5.5 s without). The stock UI stays off (Kindle) |

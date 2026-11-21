@@ -370,6 +370,12 @@ def cmd_time(dev, args):
 
 EVAL_SCRIPT, EVAL_OUT = "/tmp/ink-eval.lua", "/tmp/ink-eval.out"
 # One EV_MSC/MSC_RAW event with value "INK", then SYN_REPORT; 16-byte input_event on these 32-bit readers.
+# patches/2-led-signals.lua: flash once, hold on, release. Silent when KOReader or the patch is missing.
+def led_kick(tag):
+    return ("{ " + KICK_READY + " && printf '\\0\\0\\0\\0\\0\\0\\0\\0\\4\\0\\3\\0" + tag +
+            "NI\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0' > " + KICK_FIFO + "; } 2>/dev/null; ")
+
+
 EVAL_KICK = "printf '\\0\\0\\0\\0\\0\\0\\0\\0\\4\\0\\3\\0KNI\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0'"
 
 
@@ -459,12 +465,15 @@ def cmd_push(dev, args):
     for path in args:
         if not os.path.isfile(path):
             die(f"not a file: {path}")
+    dev.run(led_kick("H"), check=False)
+    for path in args:
         name = shlex.quote(os.path.basename(path))
         tmp = shlex.quote(f"{dest}/.ink-incoming")
         with open(path, "rb") as f:
             dev.run(f"mkdir -p {shlex.quote(dest)} && cat > {tmp} && mv {tmp} {shlex.quote(dest)}/{name}",
                     stdin=f.read(), binary=True)
         print(f"sent {os.path.basename(path)}")
+    dev.run(led_kick("O"), check=False)
 
 
 # Paths relative to the KOReader folder, mapped to local files.
@@ -665,7 +674,7 @@ def cmd_sh(dev, args):
     # Piped stdin is read whole and sent as bytes; inherited stdin truncated large uploads.
     mode = os.fstat(0).st_mode
     stdin = sys.stdin.buffer.read() if stat.S_ISFIFO(mode) or stat.S_ISREG(mode) else b""
-    r = dev.run(" ".join(args), stdin=stdin, binary=True, check=False)
+    r = dev.run(led_kick("L") + " ".join(args), stdin=stdin, binary=True, check=False)
     lines = r.stdout.rstrip(b"\n").split(b"\n")
     # An agent reads this output; one stray cat of a source file would flood its context. Pipes
     # (| grep, | tar) and binary output pass whole, and the full text is kept so nothing is lost.
