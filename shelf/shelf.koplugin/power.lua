@@ -46,6 +46,12 @@ local function writeGovernor(name)
     f:close()
 end
 
+-- The cpu-performance patch owns the governor when installed (it boosts on input); without it, write it here.
+local function setCPUSaving(on)
+    if Device.setCPUSaving then return Device:setCPUSaving(on) end
+    writeGovernor((on or not G_reader_settings:nilOrTrue("cpu_performance")) and Profile.saving_governor or "performance")
+end
+
 function Power.hasSensor()
     return Profile.sensor_file ~= nil
 end
@@ -127,7 +133,7 @@ function Power.start()
     if Power.started then return end
     Power.started = true
     -- The cpu-performance patch sets the governor at startup; power save outranks it.
-    if Power.saving() then writeGovernor(Profile.saving_governor) end
+    if Power.saving() then setCPUSaving(true) end
     Power.tick()
 end
 
@@ -162,12 +168,12 @@ function Power.setSaving(on)
         UIManager:unschedule(Power.tick)
         if Device:hasFrontlight() then pd:turnOffFrontlight() end
         if NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOff(nil, true) end
-        writeGovernor(Profile.saving_governor)
+        setCPUSaving(true)
     else
         local restore = G_reader_settings:readSetting("shelf_power_restore") or {}
         G_reader_settings:makeFalse("shelf_power_save")
         G_reader_settings:delSetting("shelf_power_restore")
-        writeGovernor(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or Profile.saving_governor)
+        setCPUSaving(false)
         if restore.light then powerd():turnOnFrontlight() end
         if restore.wifi and not NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOn(nil, false, true) end
         Power.wants_light = nil
