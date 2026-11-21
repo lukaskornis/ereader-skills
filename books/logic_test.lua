@@ -160,6 +160,8 @@ check(Logic.buildUrl({ search = "war & peace", lang = "en", sort = "popular", pa
 check(not Logic.buildUrl({ sort = "title" }):find("sort="), "title sort is client side")
 check(Logic.buildUrl({ sort = "newest", lang = "all" }) == "https://gutendex.com/books?sort=descending", "newest url, all languages")
 check(Logic.buildUrl({ search = "a", page = 1 }) == Logic.buildUrl({ search = "a" }), "page 1 adds no parameter")
+check(Logic.serverSortKey("title") == "popular" and Logic.serverSortKey("newest") == "newest"
+    and Logic.serverSortKey("author") == "popular", "server sort key")
 check(Logic.languageFromLocale("en_US") == "en" and Logic.languageFromLocale("xx_YY") == "all"
     and Logic.languageFromLocale(nil) == "all", "locale mapping")
 

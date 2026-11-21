@@ -54,6 +54,11 @@ Logic.TOPICS = {
 -- Gutendex's own sort has no title or author order, so those sort what is loaded.
 local SERVER_SORT = { popular = "popular", newest = "descending" }
 
+--- Gutendex orders only by popularity or id; every other sort reorders what is loaded of the popular listing.
+function Logic.serverSortKey(sort)
+    return sort == "newest" and "newest" or "popular"
+end
+
 function Logic.urlEncode(s)
     return (tostring(s):gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end))
 end
