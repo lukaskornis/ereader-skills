@@ -41,18 +41,28 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
+local time = require("ui/time")
 local util = require("util")
 local _ = require("gettext")
 local T = ffiutil.template
 local Screen = Device.screen
+
+local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+local Dissolve = dofile(DIR .. "dissolve.lua")
 
 local HEADER = "<!--claudechat "
 local REQUEST_TIMEOUT_S = 600
 local CONNECT_TIMEOUT_S = 15
 -- Longest silence before giving up; Claude Code can take ~15 s to start on a cold Mac.
 local READ_TIMEOUT_S = 60
--- How often the live page picks up new text: about one e-ink partial refresh.
-local LIVE_REFRESH_S = 0.4
+-- Pause between picking up new text; a page render takes 0.1 to 0.2 s on the Aura ONE, so this leaves the
+-- frames below about half of the CPU.
+local LIVE_REFRESH_S = 0.2
+-- New text dissolves in: an A2 frame this often, each pixel landing up to DISSOLVE_SPAN_S after its turn in the
+-- sweep. A sweep may trail the text that has arrived by DISSOLVE_LAG_S at most.
+local FRAME_S = 0.05
+local DISSOLVE_SPAN_S = 0.25
+local DISSOLVE_LAG_S = 0.6
 -- Wait after each failed attempt; the last entry is just the pause before giving up.
 local RETRY_DELAYS_S = { 2, 4, 8, 16, 0 }
 local MODELS = { { id = "haiku", text = "Haiku" }, { id = "sonnet", text = "Sonnet" }, { id = "opus", text = "Opus" } }
@@ -438,6 +448,10 @@ end
 -- The header sits over the text; while it is up it gets the first look at every gesture.
 function ChatView:paintTo(bb, x, y)
     InputContainer.paintTo(self, bb, x, y)
+    if self.dissolve then
+        local ox, oy = self:boxOrigin()
+        bb:blitFrom(self.dissolve_bb, x + ox, y + oy, 0, 0, self.dissolve.w, self.dissolve.h)
+    end
     if self.header_shown then self.header:paintTo(bb, x, y) end
 end
 
@@ -573,6 +587,7 @@ end
 
 -- Shows exchange i at its first page, or at its last when paging back into it.
 function ChatView:show(i, at_end)
+    self:stopDissolve()
     self.index = i
     self:replaceBox(i, at_end and math.huge or 1):free()
     self:updateSubtitle()
@@ -585,14 +600,85 @@ end
 function ChatView:refresh()
     local box = self.body[1]
     local was_last = box.page_number == box.page_count
-    self:replaceBox(self.index, box.page_number):free()
-    if was_last then
+    local old = self:replaceBox(self.index, box.page_number)
+    local dissolving = was_last and (self.pending or self.dissolve) and self:dissolveInto(old)
+    old:free()
+    if was_last and not dissolving then
+        self:stopDissolve()
         UIManager:setDirty(self, function() return "ui", self.body.dimen end)
     end
     self:updateFooter()
 end
 
+-- Where the box sits on screen.
+function ChatView:boxOrigin()
+    return self.margin, self.margin
+end
+
+-- Hands the new page to the dissolve, started from the old page as it is on screen. False where it can't run:
+-- not e-ink, or a colour render.
+function ChatView:dissolveInto(old)
+    if not Device:hasEinkScreen() then return false end
+    local box = self.body[1]
+    box:_render()
+    if box.bb:getType() ~= Blitbuffer.TYPE_BB8 then return false end
+    local now = time.to_s(time.now())
+    if not self.dissolve then
+        old:_render()
+        local w, h = box.bb:getWidth(), box.bb:getHeight()
+        local d = Dissolve.new(w, h, ffi.cast("uint8_t*", old.bb.data), old.bb.stride, os.time())
+        self.dissolve = d
+        self.dissolve_bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8, d.shown, w)
+        self.dissolve_last = now
+        self.dissolve_frame = function() self:dissolveFrame() end
+    end
+    -- Each batch of text sweeps in over about the time until the next one arrives.
+    local sweep = math.max(0.15, math.min(1.0, now - self.dissolve_last))
+    self.dissolve_last = now
+    self.dissolve:setTarget(ffi.cast("uint8_t*", box.bb.data), box.bb.stride, now, sweep, DISSOLVE_SPAN_S,
+        DISSOLVE_LAG_S)
+    if not self.dissolve_running then
+        self.dissolve_running = true
+        UIManager:scheduleIn(FRAME_S, self.dissolve_frame)
+    end
+    return true
+end
+
+-- One frame: pixels now due go to the panel with A2, quiet lines get their greys back with a non-flashing
+-- refresh. Once the reply is in and nothing is left, the page settles to its normal paint.
+function ChatView:dissolveFrame()
+    local d = self.dissolve
+    if not d then return end
+    local changed, cleaned = d:step(time.to_s(time.now()))
+    local ox, oy = self:boxOrigin()
+    local top = self.header_shown and self.title_bar:getHeight() - oy or 0
+    local function push(box, refresh)
+        local y0 = math.max(box.y0, top)
+        if y0 > box.y1 then return end
+        local w, h = box.x1 - box.x0 + 1, box.y1 - y0 + 1
+        Screen.bb:blitFrom(self.dissolve_bb, ox + box.x0, oy + y0, box.x0, y0, w, h)
+        refresh(Screen, ox + box.x0, oy + y0, w, h)
+    end
+    if changed then push(changed, Screen.refreshA2) end
+    if cleaned then push(cleaned, Screen.refreshUI) end
+    if d:busy() or d:cleaning() then
+        UIManager:scheduleIn(FRAME_S, self.dissolve_frame)
+        return
+    end
+    self.dissolve_running = false
+    if self.pending then return end
+    self:stopDissolve()
+    UIManager:setDirty(self, function() return "ui", self.body.dimen end)
+end
+
+function ChatView:stopDissolve()
+    if not self.dissolve then return end
+    UIManager:unschedule(self.dissolve_frame)
+    self.dissolve, self.dissolve_bb, self.dissolve_running = nil, nil, false
+end
+
 function ChatView:turn(direction)
+    self:stopDissolve()
     local box = self.body[1]
     local page = box.page_number + direction
     if page >= 1 and page <= box.page_count then
@@ -655,7 +741,8 @@ end
 
 -- The reply was saved into the chat (or failed): the exchange stays in view either way, as saved text or gone.
 function ChatView:endPending()
-    local was_live = self.index == self:lastIndex()
+    -- The saved reply is already counted, so the live exchange is the last saved one.
+    local was_live = self.index >= self:exchangeCount()
     self.pending = nil
     if self:exchangeCount() == 0 then return end
     if was_live and self.index <= self:exchangeCount() then
@@ -692,6 +779,7 @@ end
 
 -- The settings changed: lay the exchange in view out again from its first page.
 function ChatView:applySettings()
+    self:stopDissolve()
     self:layout()
     self.body.padding = self.margin
     if self:lastIndex() > 0 then self:replaceBox(self.index, 1):free() end
@@ -713,6 +801,7 @@ function ChatView:onSpread() return self:zoom(1) end
 function ChatView:onPinch() return self:zoom(-1) end
 
 function ChatView:onCloseWidget()
+    self:stopDissolve()
     self.body[1]:free()
 end
 
@@ -1313,7 +1402,8 @@ function ClaudeChat:streamReply(file, chat, prompt, label, cfg, choice)
     local view = self:showChatView(file, chat)
     view:beginPending(label or shorten(prompt, 120))
     local tick
-    local pending, html, result, ticks = "", "", nil, 0
+    local pending, html, result = "", "", nil
+    local started = time.now()
     local function reap()
         if not ffiutil.isSubProcessDone(pid) then UIManager:scheduleIn(1, reap) end
     end
@@ -1336,7 +1426,6 @@ function ClaudeChat:streamReply(file, chat, prompt, label, cfg, choice)
     end
     self.cancel = stop
     tick = function()
-        ticks = ticks + 1
         local done = ffiutil.isSubProcessDone(pid)
         pending = pending .. (done and ffiutil.readAllFromFD(fd) or readAvailable(fd))
         for line in pending:gmatch("([^\n]*)\n") do
@@ -1346,7 +1435,7 @@ function ClaudeChat:streamReply(file, chat, prompt, label, cfg, choice)
         if done and pending ~= "" then take(pending) end
         if result and result.html then html = result.html end
         -- "Thinking" gains a dot each second until the first words arrive.
-        view:updatePending(html, 1 + math.floor(ticks * LIVE_REFRESH_S))
+        view:updatePending(html, 1 + math.floor(time.to_s(time.since(started))))
         if not done and not result then
             UIManager:scheduleIn(LIVE_REFRESH_S, tick)
             return

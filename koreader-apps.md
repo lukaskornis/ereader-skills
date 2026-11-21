@@ -60,6 +60,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Pan events arrive duplicated, and "touch" and "tap" both fire: draw once per `nextTick`, not once per event.
 - Raw multitouch: set `Device.input.gesture_detector.feedEvent` as an instance field to see contacts before gestures, pass non-canvas contacts to the class method, clear the field on close. Map coordinates with `translateCoordinates` and `Screen:getTouchRotation()`; fake events need the same transform. The Aura One panel tracks only 2 contacts: a third finger takes the second's slot.
 - A2 can't show greys: light ink is invisible while drawing. Draw it black live and let the clean-up pass turn it grey.
+- Animations over a whole page (chat dissolve): keep your own BB8 `shown` buffer, paint it from `paintTo`, blit only the changed box to `Screen.bb` and `Screen:refreshA2` it every 50 ms; each pixel flips once, so overlapping A2 updates don't stall. Diff only rows that differ from the last target (`memcmp`): a full 1300x1700 scan costs about 130 ms on the Aura ONE.
 - Bucket fill: FFI scanline over the BB8 `data` pointer, walls at 0x80 so anti-aliased edges hold.
 - Icons: `ImageWidget` renders the SVG into a white BB8 tile; cache the tile per widget.
 
