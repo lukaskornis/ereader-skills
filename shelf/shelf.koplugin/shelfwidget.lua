@@ -23,6 +23,7 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconWidget = require("ui/widget/iconwidget")
 local ImageWidget = require("ui/widget/imagewidget")
+local QRWidget = require("ui/widget/qrwidget")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
@@ -851,12 +852,20 @@ function ShelfWidget:buildSend()
         VerticalSpan:new{ width = self:px(21) },
         TextWidget:new{ text = Bookdrop.host, face = self:face(24) },
         VerticalSpan:new{ width = self:px(3) },
-        TextBoxWidget:new{ text = "Open it on your phone or computer and type this code", face = self:face(10.4),
+        TextBoxWidget:new{ text = send.key and not send.got and "Scan with your phone, or open it and type this code"
+                or "Open it on your phone or computer and type this code", face = self:face(10.4),
             fgcolor = GREY, width = self.width - self:px(20), alignment = "center" },
         VerticalSpan:new{ width = self:px(16) },
         self:buildCodeBoxes(),
         VerticalSpan:new{ width = self:px(18) },
     }
+    -- The site fills in ?key=, so the phone lands on the upload page with the code typed. Hidden once a book's card
+    -- takes the space; the phone is on the page by then.
+    if send.key and not send.got then
+        table.insert(group, QRWidget:new{ text = "https://" .. Bookdrop.host .. "/?key=" .. send.key,
+            width = self:px(90), height = self:px(90) })
+        table.insert(group, VerticalSpan:new{ width = self:px(14) })
+    end
     local status = HorizontalGroup:new{ align = "center" }
     if send.icon then
         table.insert(status, self:icon(send.icon, 12))
@@ -1343,7 +1352,7 @@ function ShelfWidget:receive(name)
         -- One repaint per ~100 KB at most: each is a panel refresh.
         if bytes - shown_kb * 1024 < 100 * 1024 then return end
         shown_kb = math.floor(bytes / 1024)
-        self:setSendStatus(string.format("Downloading %s… %.1f MB", short, bytes / 1048576), "book-download")
+        self:setSendStatus(string.format("Downloading %.1f MB · %s", bytes / 1048576, short), "book-download")
     end, function(path, size)
         send.cancel = nil
         if not self.show_send then return end
