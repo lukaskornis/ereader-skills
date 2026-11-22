@@ -1,8 +1,11 @@
 --[[--
 Client for bookdrop.cc (book-drop, a send2ereader fork): get a 4-letter key,
-poll it for uploaded files, download them, upload to another reader's key. Calls block.
+poll it for uploaded files, download them, upload to another reader's key.
+The plain calls block; the *Async ones run them in a subprocess and call back on the UI loop, so the screen never freezes.
 --]]--
 
+local FFIUtil = require("ffi/util")
+local UIManager = require("ui/uimanager")
 local http = require("socket.http")
 local lfs = require("libs/libkoreader-lfs")
 local Profile = require("profile")
@@ -156,6 +159,94 @@ function Bookdrop.upload(key, path, on_progress)
     end
     if sent ~= size then return nil, "short read" end
     return true
+end
+
+local POLL_SECONDS = 0.25
+local job_count = 0
+
+-- Runs fn(...) in a child process. on_done(r1, r2) gets its first two results on the UI loop (nil, "crashed" if it
+-- died); on_tick(progress_path) runs every poll. Returns a cancel function that kills the child and drops the callbacks.
+local function runAsync(fn, args, on_done, on_tick)
+    job_count = job_count + 1
+    local out = string.format("/tmp/shelf-bookdrop-%d-%d", os.time(), job_count)
+    local progress = out .. ".progress"
+    local cancelled = false
+    local pid = FFIUtil.runInSubProcess(function()
+        local ok, r1, r2 = pcall(fn, progress, unpack(args))
+        local f = io.open(out, "w")
+        if not f then return end
+        f:write(rapidjson.encode(ok and { r1 = r1, r2 = r2 } or { r2 = tostring(r1) }))
+        f:close()
+    end)
+    local function finish()
+        local f = io.open(out, "r")
+        local data = f and rapidjson.decode(f:read("*a"))
+        if f then f:close() end
+        os.remove(out)
+        os.remove(progress)
+        if type(data) ~= "table" then return nil, "crashed" end
+        -- A JSON null arrives as a userdata sentinel.
+        local r1 = type(data.r1) ~= "userdata" and data.r1 or nil
+        local r2 = type(data.r2) ~= "userdata" and data.r2 or nil
+        return r1, r2
+    end
+    local function poll()
+        if cancelled then return end
+        if FFIUtil.isSubProcessDone(pid) then
+            on_done(finish())
+            return
+        end
+        if on_tick then on_tick(progress) end
+        UIManager:scheduleIn(POLL_SECONDS, poll)
+    end
+    if not pid then
+        UIManager:nextTick(function() if not cancelled then on_done(nil, "no subprocess") end end)
+    else
+        UIManager:scheduleIn(POLL_SECONDS, poll)
+    end
+    return function()
+        if cancelled then return end
+        cancelled = true
+        if pid then FFIUtil.terminateSubProcess(pid) end
+        os.remove(out)
+        os.remove(progress)
+    end
+end
+
+function Bookdrop.generateAsync(on_done)
+    return runAsync(function() return Bookdrop.generate() end, {}, on_done)
+end
+
+function Bookdrop.filesAsync(key, on_done)
+    return runAsync(function(_, k) return Bookdrop.files(k) end, { key }, on_done)
+end
+
+-- on_bytes(n) reports the bytes received so far.
+function Bookdrop.downloadAsync(key, name, dir, on_bytes, on_done)
+    local part = dir .. "/" .. safeName(name) .. ".part"
+    local cancel = runAsync(function(_, k, n, d) return Bookdrop.download(k, n, d) end, { key, name, dir }, on_done, function()
+        if on_bytes then on_bytes(lfs.attributes(part, "size") or 0) end
+    end)
+    return function()
+        cancel()
+        os.remove(part)
+    end
+end
+
+-- on_progress(sent, total) as in upload.
+function Bookdrop.uploadAsync(key, path, on_progress, on_done)
+    return runAsync(function(progress, k, p)
+        return Bookdrop.upload(k, p, function(sent, total)
+            local f = io.open(progress, "w")
+            if f then f:write(sent, " ", total) f:close() end
+        end)
+    end, { key, path }, on_done, function(progress)
+        local f = io.open(progress, "r")
+        if not f then return end
+        local sent, total = (f:read("*l") or ""):match("^(%d+) (%d+)$")
+        f:close()
+        if sent and on_progress then on_progress(tonumber(sent), tonumber(total)) end
+    end)
 end
 
 return Bookdrop

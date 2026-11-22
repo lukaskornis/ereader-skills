@@ -2,7 +2,7 @@
 Full-screen library page: header (title, clock, view icons, sort, Wi-Fi, light, battery; the last three open popups),
 current-book strip, a page of books, page count, footer (search, folder, library, apps, settings).
 The apps icon swaps the books for a grid of tools (Writer, Word search, Mines, Sleep, Claude, Wi-Fi, Send, History), four a row.
-Send shows a bookdrop.cc code and saves whatever arrives on it to Books.
+Send shows a bookdrop.cc code and saves whatever arrives on it to Books; network calls run in a subprocess, the status line names each step.
 
 Layout is in mock units: the approved mock is 300 px wide, so one unit is
 screen_width / 300 px. Kobo and Kindle are both 3:4, so the same numbers fit both.
@@ -1074,32 +1074,33 @@ function ShelfWidget:askSendTo(book)
     input:onShowKeyboard()
 end
 
--- The upload blocks, so each progress step is painted before the next chunk goes out.
+-- The upload runs in a subprocess; a message shows its progress and stays until the result.
 function ShelfWidget:sendTo(book, key)
     local message
     local function show(text, timeout)
         if message then UIManager:close(message) end
         message = InfoMessage:new{ text = text, timeout = timeout }
         UIManager:show(message)
-        UIManager:forceRePaint()
     end
+    local name = book.path:match("([^/]+)$"):gsub("%.[^.]+$", "")
     local shown_tenth = -1
-    show("Sending…")
-    local ok, err = Bookdrop.upload(key, book.path, function(sent, total)
+    show("Sending " .. name .. " to " .. key .. "…")
+    Bookdrop.uploadAsync(key, book.path, function(sent, total)
         local tenth = math.floor(sent * 10 / total)
         if tenth == shown_tenth or tenth >= 10 then return end
         shown_tenth = tenth
-        show(string.format("Sending… %d%%", tenth * 10))
+        show(string.format("Sending %s to %s… %d%%", name, key, tenth * 10))
+    end, function(ok, err)
+        if ok then
+            show("Sent " .. name .. " to " .. key .. ".", 3)
+            return
+        end
+        logger.warn("shelf: bookdrop upload failed", err)
+        local reason = err == "too big" and "Too big, 50 MB at most."
+            or (err == 404 or err == 400) and "Code " .. key .. " not found. Check the other reader."
+            or "Send failed: can't reach bookdrop.cc."
+        show(reason, 4)
     end)
-    if ok then
-        show("Sent to " .. key, 3)
-        return
-    end
-    logger.warn("shelf: bookdrop upload failed", err)
-    local reason = err == "too big" and "Too big, 50 MB at most."
-        or (err == 404 or err == 400) and "Code not found. Check the other reader."
-        or "Send failed. Check Wi-Fi."
-    show(reason, 4)
 end
 
 function ShelfWidget:onSwipe(_, ges)
@@ -1222,19 +1223,34 @@ function ShelfWidget:showApps()
     self:refresh()
 end
 
--- Opens with a fresh code; polls only while this screen is open.
+-- Opens with the last code; polls only while this screen is open. Every network step runs in a subprocess,
+-- and the status line says what is happening at each one.
 function ShelfWidget:openSend()
     self.show_send = true
-    self.send = { key = send_key, status = "Connecting…", icon = "refresh", fetched = {} }
+    self.send = { key = send_key, fetched = {}, tries = {} }
+    if NetworkMgr:isConnected() then
+        self.send.status, self.send.icon = send_key and "Checking for books…" or "Getting a code from bookdrop.cc…", "refresh"
+        self:refresh()
+        self:sendTick()
+        return
+    end
+    self.send.status, self.send.icon = NetworkMgr:isWifiOn() and "Connecting to Wi-Fi…" or "Turning on Wi-Fi…", "wifi"
     self:refresh()
-    -- Turns Wi-Fi on first if it is off.
+    -- KOReader's Wi-Fi start blocks for a few seconds, so the status is on the panel first.
+    UIManager:forceRePaint()
     NetworkMgr:runWhenConnected(function()
-        if self.show_send then self:sendTick() end
+        if not self.show_send then return end
+        self:setSendStatus(self.send.key and "Checking for books…" or "Getting a code from bookdrop.cc…", "refresh")
+        self:sendTick()
     end)
 end
 
 function ShelfWidget:stopSend()
     UIManager:unschedule(self.send_tick)
+    if self.send and self.send.cancel then
+        self.send.cancel()
+        self.send.cancel = nil
+    end
     self.show_send = false
 end
 
@@ -1249,66 +1265,104 @@ function ShelfWidget:setSendStatus(status, icon)
     self:refresh()
 end
 
+function ShelfWidget:waitingStatus()
+    if self.send.got then self:setSendStatus("Saved to Books", "check") return end
+    self:setSendStatus("Waiting for a book…", "refresh")
+end
+
+function ShelfWidget:retrySend(status, seconds)
+    self:setSendStatus(string.format("%s Retrying in %s.", status,
+        seconds >= 60 and string.format("%d min", math.floor(seconds / 60)) or string.format("%d s", seconds)), "refresh")
+    UIManager:scheduleIn(seconds, self.send_tick)
+end
+
 -- One poll: get a key if there is none, then fetch every file not seen yet. Reschedules itself.
 function ShelfWidget:sendTick()
     UIManager:unschedule(self.send_tick)
-    if not self.show_send then return end
     local send = self.send
-    if not send.key then
-        local key, err = Bookdrop.generate()
-        if not key then
-            logger.warn("shelf: bookdrop generate failed", err)
-            self:setSendStatus(err == 429 and "Too many codes, retrying…" or "No connection, retrying…", "refresh")
-            -- Rejected attempts count against the server's limit too, so back off.
-            UIManager:scheduleIn(err == 429 and SEND_RATE_LIMIT_SECONDS or SEND_POLL_SECONDS, self.send_tick)
-            return
-        end
-        send.key = key
-        send_key = key
-        send.fetched = {}
-        send.status = nil
-        self:setSendStatus(send.got and "Saved to Books" or "Waiting for a book…", send.got and "check" or "refresh")
-    end
-    local names, err = Bookdrop.files(send.key)
-    if not names then
-        logger.warn("shelf: bookdrop status failed", err)
-        if err == 404 then
-            -- Expired; a fresh key replaces it on the next tick.
-            send.key = nil
-            send_key = nil
-            UIManager:nextTick(self.send_tick)
-            return
-        end
-        self:setSendStatus("No connection, retrying…", "refresh")
-        UIManager:scheduleIn(SEND_POLL_SECONDS, self.send_tick)
+    if not self.show_send or send.cancel then return end
+    if not NetworkMgr:isConnected() then
+        self:retrySend("Wi-Fi is off.", SEND_POLL_SECONDS)
         return
     end
-    for _, name in ipairs(names) do
-        if not send.fetched[name] then
-            send.fetched[name] = true
-            self:receive(name)
-        end
+    if not send.key then
+        send.cancel = Bookdrop.generateAsync(function(key, err)
+            send.cancel = nil
+            if not self.show_send then return end
+            if not key then
+                logger.warn("shelf: bookdrop generate failed", err)
+                -- Rejected attempts count against the server's limit too, so back off.
+                if err == 429 then
+                    self:retrySend("bookdrop.cc gave out too many codes.", SEND_RATE_LIMIT_SECONDS)
+                else
+                    self:retrySend("Can't reach bookdrop.cc.", SEND_POLL_SECONDS)
+                end
+                return
+            end
+            send.key, send_key = key, key
+            send.fetched = {}
+            send.status = nil
+            self:waitingStatus()
+            UIManager:scheduleIn(SEND_POLL_SECONDS, self.send_tick)
+        end)
+        return
     end
-    if not send.got then self:setSendStatus("Waiting for a book…", "refresh") end
-    UIManager:scheduleIn(SEND_POLL_SECONDS, self.send_tick)
+    send.cancel = Bookdrop.filesAsync(send.key, function(names, err)
+        send.cancel = nil
+        if not self.show_send then return end
+        if not names then
+            logger.warn("shelf: bookdrop status failed", err)
+            if err == 404 then
+                -- Expired; a fresh key replaces it.
+                send.key, send_key = nil, nil
+                self:setSendStatus("Code expired. Getting a new one…", "refresh")
+                UIManager:nextTick(self.send_tick)
+                return
+            end
+            self:retrySend("Can't reach bookdrop.cc.", SEND_POLL_SECONDS)
+            return
+        end
+        for _, name in ipairs(names) do
+            if not send.fetched[name] then
+                self:receive(name)
+                return
+            end
+        end
+        self:waitingStatus()
+        UIManager:scheduleIn(SEND_POLL_SECONDS, self.send_tick)
+    end)
 end
 
--- The download blocks, so the status is painted first.
+-- Downloads one file, then the next tick looks for more. A failed file is tried three times.
 function ShelfWidget:receive(name)
-    self:setSendStatus("Downloading…", "book-download")
-    UIManager:forceRePaint()
-    local path, size = Bookdrop.download(self.send.key, name, Profile.send_dir)
-    if not path then
-        logger.warn("shelf: bookdrop download failed", name, size)
-        self.send.status = nil
-        self:setSendStatus("Download failed", nil)
-        return
-    end
-    self.send.got = { path = path, size = size }
-    self.send.status, self.send.icon = "Saved to Books", "check"
-    self:reload()
-    UIManager:setDirty(self, "ui")
-    if self.extract_missing then self.extract_missing() end
+    local send = self.send
+    local short = name:gsub("%.[^.]+$", "")
+    self:setSendStatus("Downloading " .. short .. "…", "book-download")
+    local shown_kb = 0
+    send.cancel = Bookdrop.downloadAsync(send.key, name, Profile.send_dir, function(bytes)
+        -- One repaint per ~100 KB at most: each is a panel refresh.
+        if bytes - shown_kb * 1024 < 100 * 1024 then return end
+        shown_kb = math.floor(bytes / 1024)
+        self:setSendStatus(string.format("Downloading %s… %.1f MB", short, bytes / 1048576), "book-download")
+    end, function(path, size)
+        send.cancel = nil
+        if not self.show_send then return end
+        if not path then
+            logger.warn("shelf: bookdrop download failed", name, size)
+            send.tries[name] = (send.tries[name] or 0) + 1
+            if send.tries[name] >= 3 then send.fetched[name] = true end
+            self:retrySend("Download of " .. short .. " failed.", SEND_POLL_SECONDS)
+            return
+        end
+        send.fetched[name] = true
+        send.got = { path = path, size = size }
+        send.status = nil
+        self:waitingStatus()
+        self:reload()
+        UIManager:setDirty(self, "ui")
+        if self.extract_missing then self.extract_missing() end
+        UIManager:nextTick(self.send_tick)
+    end)
 end
 
 -- The icon follows the network events, so it is also right when Wi-Fi changes elsewhere.
