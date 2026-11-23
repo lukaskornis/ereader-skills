@@ -21,7 +21,7 @@ local VALUE_W = 40
 
 function Panel:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    self.kit.Input.mix(self)
+    self.kit.Input.mix(self, self.kit)
     self.ges_events = self.kit.Input.events(self.dimen)
     self.page = "main"
     self.vis = self.api.readVis()
@@ -60,11 +60,13 @@ function Panel:stepRow(bb, id, x, y, value, max, on_set, paint_bar)
     if not paint_bar then k:text(bb, tostring(value), "subtitle", k:px(k.W - G - STEP - G), k:px(y + 20), "end") end
     local function set(v) on_set(math.max(0, math.min(max, v))) end
     local bar = { x = k:px(bar_x), y = k:px(y - 4), w = k:px(bar_w), h = k:px(STEP + 8) }
-    local area = { x = 0, y = k:px(y - 8), w = k.w, h = k:px(STEP + 34) }
+    local fx = k:px(bar_x) + math.floor(k:px(bar_w) * value / max)
+    local mark = { x = fx - k:px(10), y = k:px(y - 4), w = k:px(20), h = k:px(STEP + 8) }
+    local value_r = not paint_bar and { x = k:px(bar_x + bar_w), y = k:px(y - 2), w = k:px(G + VALUE_W), h = k:px(STEP + 4) } or nil
     local function drag(px) set(math.floor((px - bar.x) / bar.w * max + 0.5)) end
-    table.insert(self.hits, { id = id .. "-", r = minus, area = area, drag = drag, step = function(n) set(value - n) end })
-    table.insert(self.hits, { id = id .. "+", r = plus, area = area, drag = drag, step = function(n) set(value + n) end })
-    table.insert(self.hits, { id = id, r = bar, area = area, drag = drag })
+    table.insert(self.hits, { id = id .. "-", r = minus, mark = mark, value_r = value_r, drag = drag, step = function(n) set(value - n) end })
+    table.insert(self.hits, { id = id .. "+", r = plus, mark = mark, value_r = value_r, drag = drag, step = function(n) set(value + n) end })
+    table.insert(self.hits, { id = id, r = bar, mark = mark, value_r = value_r, drag = drag })
 end
 
 function Panel:paintMain(bb)
