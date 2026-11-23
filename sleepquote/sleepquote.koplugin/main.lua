@@ -4,7 +4,6 @@ highlight from recently read books, each part switchable.
 It wraps Screensaver.show for plain suspends; power-off and reboot screens stay KOReader's own.
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
-local ButtonDialog = require("ui/widget/buttondialog")
 local GestureRange = require("ui/gesturerange")
 local ImageWidget = require("ui/widget/imagewidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
@@ -30,6 +29,11 @@ local Screen = Device.screen
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
 local Logic = dofile(DIR .. "logic.lua")
+-- While a plugin loads, package.path holds only its own folder, so the shared paper kit is added by hand.
+local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+end
 
 local ENABLED_KEY = "sleepquote_enabled"
 local BALANCE_KEY = "sleepquote_balance"
@@ -320,83 +324,52 @@ local function isImage(path)
     return ext ~= nil and IMAGE_SUFFIXES[ext:lower()] == true
 end
 
--- Shelf Apps tile: one tap per switch, a picture chooser and a preview of the next sleep screen.
+-- Shelf Apps tile: the settings page (settings.lua), a picture chooser and a preview of the next sleep screen.
 function SleepQuote:open()
-    local dialog
-    local function mark(key, label)
-        return label .. (G_reader_settings:nilOrTrue(key) and "  \u{2713}" or "  \u{2014}")
+    for _, w in ipairs(UIManager._window_stack) do
+        if w.widget.is_sleepquote_settings then return end
     end
-    local function switch(key, label)
-        return {
-            text = mark(key, label),
-            callback = function()
-                G_reader_settings:flipNilOrTrue(key)
-                G_reader_settings:flush()
-                UIManager:close(dialog)
-                self:open()
-            end,
-        }
-    end
-    local custom = G_reader_settings:readSetting(PICTURE_FILE_KEY)
-    local picture_row = {
-        switch(PICTURE_KEY, _("Picture")),
-        {
-            text = _("Choose\u{2026}"),
-            callback = function()
-                UIManager:close(dialog)
-                local function choose(path)
-                    G_reader_settings:saveSetting(PICTURE_FILE_KEY, path)
-                    G_reader_settings:makeTrue(PICTURE_KEY)
-                    G_reader_settings:flush()
-                    self:open()
+    local function chooseFile(page)
+        local custom = G_reader_settings:readSetting(PICTURE_FILE_KEY)
+        local function choose(path)
+            G_reader_settings:saveSetting(PICTURE_FILE_KEY, path)
+            G_reader_settings:makeTrue(PICTURE_KEY)
+            G_reader_settings:flush()
+            page:refresh()
+        end
+        UIManager:show(PathChooser:new{
+            title = _("Sleep picture"),
+            -- KOReader's chooser wants a long press on files; a tap picks the picture here.
+            onMenuSelect = function(chooser, item)
+                if lfs.attributes(item.path, "mode") ~= "file" then
+                    return PathChooser.onMenuSelect(chooser, item)
                 end
-                UIManager:show(PathChooser:new{
-                    title = _("Sleep picture"),
-                    -- KOReader's chooser wants a long press on files; a tap picks the picture here.
-                    onMenuSelect = function(chooser, item)
-                        if lfs.attributes(item.path, "mode") ~= "file" then
-                            return PathChooser.onMenuSelect(chooser, item)
-                        end
-                        UIManager:close(chooser)
-                        choose(item.path)
-                        return true
-                    end,
-                    select_directory = false,
-                    select_file = true,
-                    detailed_file_info = false,
-                    file_filter = isImage,
-                    path = custom and custom:match("^(.*)/") or G_reader_settings:readSetting("home_dir") or Device.home_dir or "/",
-                    onConfirm = choose,
-                })
+                UIManager:close(chooser)
+                choose(item.path)
+                return true
             end,
-        },
-    }
-    if custom then
-        picture_row[#picture_row + 1] = {
-            text = _("Reset"),
-            callback = function()
-                G_reader_settings:delSetting(PICTURE_FILE_KEY)
-                G_reader_settings:flush()
-                UIManager:close(dialog)
-                self:open()
-            end,
-        }
+            select_directory = false,
+            select_file = true,
+            detailed_file_info = false,
+            file_filter = isImage,
+            path = custom and custom:match("^(.*)/") or G_reader_settings:readSetting("home_dir") or Device.home_dir or "/",
+            onConfirm = choose,
+        })
     end
-    dialog = ButtonDialog:new{
-        title = _("Sleep screen"),
-        buttons = {
-            { switch(ENABLED_KEY, _("On")), {
-                text = _("Preview"),
-                callback = function()
-                    UIManager:close(dialog)
-                    UIManager:show(PreviewWidget:new{})
-                end,
-            } },
-            picture_row,
-            { switch(HIGHLIGHT_KEY, _("Highlight")), switch(BATTERY_KEY, _("Battery")) },
-        },
-    }
-    UIManager:show(dialog)
+    UIManager:show(dofile(DIR .. "settings.lua"):new{
+        keys = { enabled = ENABLED_KEY, picture = PICTURE_KEY, highlight = HIGHLIGHT_KEY, battery = BATTERY_KEY },
+        picture_file = function()
+            local file = G_reader_settings:readSetting(PICTURE_FILE_KEY)
+            return file and lfs.attributes(file, "mode") == "file" and file or nil
+        end,
+        on_choose = chooseFile,
+        on_reset = function(page)
+            G_reader_settings:delSetting(PICTURE_FILE_KEY)
+            G_reader_settings:flush()
+            page:refresh()
+        end,
+        on_preview = function() UIManager:show(PreviewWidget:new{}) end,
+    }, "ui")
 end
 
 function SleepQuote:addToMainMenu(menu_items)

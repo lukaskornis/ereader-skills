@@ -10,7 +10,6 @@ book they start a new chat about the passage.
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
-local ButtonTable = require("ui/widget/buttontable")
 local ConfirmBox = require("ui/widget/confirmbox")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local DataStorage = require("datastorage")
@@ -26,17 +25,13 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
 local JSON = require("json")
 local LeftContainer = require("ui/widget/container/leftcontainer")
-local LineWidget = require("ui/widget/linewidget")
 local NetworkMgr = require("ui/network/manager")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local RightContainer = require("ui/widget/container/rightcontainer")
-local Size = require("ui/size")
-local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local TitleBar = require("ui/widget/titlebar")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
-local VerticalSpan = require("ui/widget/verticalspan")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
@@ -45,6 +40,13 @@ local util = require("util")
 local _ = require("gettext")
 local T = ffiutil.template
 local Screen = Device.screen
+
+local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+-- While a plugin loads, package.path holds only its own folder, so the shared paper kit is added by hand.
+local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+end
 
 local HEADER = "<!--claudechat "
 local REQUEST_TIMEOUT_S = 600
@@ -746,148 +748,9 @@ local function listChats()
     return chats
 end
 
--- Taps (or holds, kind "hold") on the plain rows of a full-screen pane: each target is a FrameContainer, placed
--- once painted.
-local function tapTarget(targets, pos, kind)
-    for _, target in ipairs(targets) do
-        local action = target[kind or "action"]
-        if action and target.frame.dimen and pos:intersectWith(target.frame.dimen) then
-            action()
-            return true
-        end
-    end
-end
-
--- The Shelf's Claude tile: New chat, then every chat newest first in serif, a page at a time.
-local ChatsWindow = InputContainer:extend{
-    on_new = nil,
-    on_open = nil, -- function(path)
-    on_hold = nil, -- function(chat)
-    on_settings = nil,
-    on_close = nil,
-    covers_fullscreen = true,
-}
-
-function ChatsWindow:init()
-    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    self.margin = Screen:scaleBySize(20)
-    self.inner_w = self.dimen.w - 2 * self.margin
-    self.row_h = Screen:scaleBySize(36)
-    self.title_face = Font:getFace(SERIF, 19)
-    self.date_face = Font:getFace(SERIF, 13)
-    self.page = 1
-    self.ges_events = {
-        Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
-        Hold = { GestureRange:new{ ges = "hold", range = self.dimen } },
-        Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
-    }
-    self:reload()
-end
-
--- Reads the chats folder again: after a reply or a new chat the list changes order.
-function ChatsWindow:reload()
-    self.chats = listChats()
-    self:rebuild()
-end
-
-function ChatsWindow:rebuild()
-    local old = self[1]
-    self[1] = self:build()
-    if old then old:free() end
-    UIManager:setDirty(self, "ui")
-end
-
-function ChatsWindow:frameRow(height, widget, action, hold)
-    local frame = FrameContainer:new{ bordersize = 0, padding = 0,
-        LeftContainer:new{ dimen = Geom:new{ w = self.inner_w, h = height }, widget } }
-    table.insert(self.targets, { frame = frame, action = action, hold = hold })
-    return frame
-end
-
-function ChatsWindow:build()
-    local width, height = self.dimen.w, self.dimen.h
-    self.targets = {}
-    local title_bar = TitleBar:new{
-        width = width, title = _("Claude"), with_bottom_line = true, show_parent = self,
-        close_callback = function() self.on_close() end,
-    }
-    addGear(title_bar, function() self.on_settings() end)
-    local list = VerticalGroup:new{ align = "left" }
-    local new_h = math.floor(1.5 * self.row_h)
-    table.insert(list, self:frameRow(new_h,
-        TextWidget:new{ text = "→ " .. _("New chat"), face = Font:getFace(SERIF_BOLD, 21) },
-        function() self.on_new() end))
-    local line_h = Size.line.thin
-    local footer_h = self.row_h
-    local per_page = math.max(1, math.floor((height - title_bar:getHeight() - new_h - footer_h)
-        / (self.row_h + line_h)))
-    local pages = math.max(1, math.ceil(#self.chats / per_page))
-    self.page = math.max(1, math.min(self.page, pages))
-    for i = (self.page - 1) * per_page + 1, math.min(#self.chats, self.page * per_page) do
-        local chat = self.chats[i]
-        local date = TextWidget:new{ text = shortDate(chat.mtime), face = self.date_face,
-                                     fgcolor = Blitbuffer.COLOR_DARK_GRAY }
-        local dimen = Geom:new{ w = self.inner_w, h = self.row_h }
-        table.insert(list, LineWidget:new{ dimen = Geom:new{ w = self.inner_w, h = line_h },
-                                           background = Blitbuffer.COLOR_LIGHT_GRAY })
-        table.insert(list, self:frameRow(self.row_h, OverlapGroup:new{
-            dimen = dimen,
-            LeftContainer:new{ dimen = dimen, TextWidget:new{ text = chat.title, face = self.title_face,
-                max_width = self.inner_w - date:getSize().w - Screen:scaleBySize(12) } },
-            RightContainer:new{ dimen = dimen, date },
-        }, function() self.on_open(chat.path) end, function() self.on_hold(chat) end))
-    end
-    local footer = CenterContainer:new{
-        dimen = Geom:new{ w = width, h = footer_h },
-        TextWidget:new{ text = pages > 1 and (self.page .. " / " .. pages) or "", face = Font:getFace("smallffont"),
-                        fgcolor = Blitbuffer.COLOR_DARK_GRAY },
-    }
-    footer.overlap_offset = { 0, height - footer_h }
-    return FrameContainer:new{
-        background = Blitbuffer.COLOR_WHITE, bordersize = 0, padding = 0,
-        OverlapGroup:new{
-            dimen = Geom:new{ w = width, h = height },
-            VerticalGroup:new{
-                align = "left",
-                title_bar,
-                FrameContainer:new{ bordersize = 0, padding = 0, padding_left = self.margin, list },
-            },
-            footer,
-        },
-    }
-end
-
-function ChatsWindow:onTap(_, ges)
-    tapTarget(self.targets, ges.pos)
-    return true
-end
-
-function ChatsWindow:onHold(_, ges)
-    tapTarget(self.targets, ges.pos, "hold")
-    return true
-end
-
-function ChatsWindow:onSwipe(_, ges)
-    if edgeSlide(self, ges) then return true end
-    local step = ({ west = 1, east = -1 })[ges.direction]
-    if step then
-        self.page = self.page + step
-        self:rebuild()
-    end
-    return true
-end
-
--- Opening prompt, reading text, footer items, default model and effort, and the Mac relay; each change is saved
--- at once and the pane redrawn.
-local SettingsPane = InputContainer:extend{
-    on_relay = nil, -- function(on_saved)
-    on_close = nil,
-    covers_fullscreen = true,
-}
-
 local TEXT_STEPS = {
     { key = "text_size", label = _("Size"), step = 1, min = TEXT_SIZE_MIN, max = TEXT_SIZE_MAX, format = "%d" },
-    { key = "line_spacing", label = _("Line spacing"), step = 0.1, min = 1.0, max = 2.2, format = "%.1f" },
+    { key = "line_spacing", label = _("Spacing"), step = 0.1, min = 1.0, max = 2.2, format = "%.1f" },
     { key = "margin", label = _("Margin"), step = 2, min = 0, max = 40, format = "%d px" },
 }
 
@@ -897,131 +760,8 @@ local SHOW = {
     { key = "show_five_hour", label = _("5h limit") },
 }
 
-function SettingsPane:init()
-    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    self.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = self.dimen } } }
-    self:rebuild()
-end
-
-function SettingsPane:rebuild()
-    local old = self[1]
-    self[1] = self:build()
-    if old then old:free() end
-    UIManager:setDirty(self, "ui")
-end
-
-function SettingsPane:close()
-    UIManager:close(self)
-    self.on_close()
-end
-
-function SettingsPane:build()
-    local cfg = config()
-    local width = self.dimen.w
-    local margin = Screen:scaleBySize(20)
-    local inner_w = width - 2 * margin
-    local control_w = math.floor(inner_w * 0.58)
-    local label_face = Font:getFace("cfont", 17)
-    local small_face = Font:getFace("smallffont")
-    local row_h = Screen:scaleBySize(40)
-    self.targets = {}
-    local group = VerticalGroup:new{ align = "left" }
-    local function change(key, value)
-        cfg[key] = value
-        saveConfig(cfg)
-        self:rebuild()
-    end
-    local function label(text)
-        return TextWidget:new{ text = text, face = label_face, bold = true }
-    end
-    local function row(text, control, action)
-        local dimen = Geom:new{ w = inner_w, h = row_h }
-        local frame = FrameContainer:new{ bordersize = 0, padding = 0, OverlapGroup:new{
-            dimen = dimen,
-            LeftContainer:new{ dimen = dimen, label(text) },
-            RightContainer:new{ dimen = dimen, control },
-        } }
-        if action then table.insert(self.targets, { frame = frame, action = action }) end
-        table.insert(group, frame)
-    end
-    local function buttons(list)
-        for _, b in ipairs(list) do
-            b.font_size, b.font_bold = 16, false
-        end
-        return FrameContainer:new{ bordersize = Size.border.thin, padding = 0,
-            ButtonTable:new{ width = control_w, buttons = { list }, show_parent = self } }
-    end
-    local function section(text)
-        table.insert(group, VerticalSpan:new{ width = Screen:scaleBySize(10) })
-        table.insert(group, TextWidget:new{ text = text, face = small_face, fgcolor = Blitbuffer.COLOR_DARK_GRAY })
-        table.insert(group, LineWidget:new{ dimen = Geom:new{ w = inner_w, h = Size.line.thin },
-                                            background = Blitbuffer.COLOR_LIGHT_GRAY })
-    end
-    local function choose(text, key, options, current)
-        local list = {}
-        for _, o in ipairs(options) do
-            table.insert(list, { text = o.text, checked_func = function() return current == o.id end,
-                                 callback = function() change(key, o.id) end })
-        end
-        row(text, buttons(list))
-    end
-
-    table.insert(group, VerticalSpan:new{ width = Screen:scaleBySize(8) })
-    table.insert(group, label(_("Opening prompt")))
-    table.insert(group, VerticalSpan:new{ width = Screen:scaleBySize(4) })
-    local pad = Screen:scaleBySize(6)
-    local opening = FrameContainer:new{
-        bordersize = Size.border.thin, padding = pad,
-        TextBoxWidget:new{
-            text = cfg.opening and shorten(cfg.opening, 240) or _("Tap to say how Claude should answer."),
-            face = small_face, width = inner_w - 2 * pad - 2 * Size.border.thin,
-            fgcolor = cfg.opening and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY,
-        },
-    }
-    table.insert(self.targets, { frame = opening, action = function() self:editOpening(cfg, change) end })
-    table.insert(group, opening)
-
-    section(_("TEXT"))
-    for _, s in ipairs(TEXT_STEPS) do
-        local value = textSetting(cfg, s.key)
-        local function set(v)
-            change(s.key, math.max(s.min, math.min(s.max, math.floor(v / s.step + 0.5) * s.step)))
-        end
-        row(s.label, buttons{
-            { text = "−", callback = function() set(value - s.step) end },
-            { text = string.format(s.format, value), enabled = false },
-            { text = "+", callback = function() set(value + s.step) end },
-        })
-    end
-
-    section(_("SHOW"))
-    local on_off = { { id = true, text = _("On") }, { id = false, text = _("Off") } }
-    for _, s in ipairs(SHOW) do
-        choose(s.label, s.key, on_off, shown(cfg, s.key))
-    end
-
-    section(_("DEFAULTS"))
-    choose(_("Model"), "model", MODELS, cfg.model or DEFAULT_MODEL)
-    choose(_("Effort"), "effort", EFFORTS, cfg.effort or DEFAULT_EFFORT)
-    row(_("Mac relay"), TextWidget:new{ text = (cfg.host or _("not paired")) .. " ›", face = small_face },
-        function() self.on_relay(function() self:rebuild() end) end)
-
-    local title_bar = TitleBar:new{
-        width = width, title = _("Settings"), with_bottom_line = true, show_parent = self,
-        left_icon = "chevron.left", left_icon_tap_callback = function() self:close() end,
-    }
-    return FrameContainer:new{
-        background = Blitbuffer.COLOR_WHITE, bordersize = 0, padding = 0,
-        dimen = Geom:new{ w = width, h = self.dimen.h },
-        VerticalGroup:new{
-            align = "left",
-            title_bar,
-            FrameContainer:new{ bordersize = 0, padding = 0, padding_left = margin, group },
-        },
-    }
-end
-
-function SettingsPane:editOpening(cfg, change)
+-- Opening prompt editor, on the stock keyboard until the shared one.
+local function editOpening(cfg, change)
     local dialog
     dialog = InputDialog:new{
         title = _("Opening prompt"),
@@ -1039,11 +779,6 @@ function SettingsPane:editOpening(cfg, change)
     }
     UIManager:show(dialog)
     dialog:onShowKeyboard()
-end
-
-function SettingsPane:onTap(_, ges)
-    tapTarget(self.targets, ges.pos)
-    return true
 end
 
 function ClaudeChat:init()
@@ -1103,7 +838,10 @@ end
 function ClaudeChat:open()
     if self.chats_window then return end
     local window
-    window = ChatsWindow:new{
+    window = dofile(DIR .. "chats.lua"):new{
+        list = listChats,
+        short_date = shortDate,
+        edge_slide = edgeSlide,
         on_new = function() self:askNewChat() end,
         on_open = function(path) self:openChatView(path) end,
         on_hold = function(chat) self:chatMenu(chat) end,
@@ -1111,7 +849,7 @@ function ClaudeChat:open()
         on_close = function() self:closeChats() end,
     }
     self.chats_window = window
-    UIManager:show(window, "full")
+    UIManager:show(window, "ui")
 end
 
 -- Hold on a chat in the chats window: rename it (the title in its state; the file keeps its name and date) or
@@ -1173,12 +911,19 @@ end
 
 -- An open chat view takes the new text settings when the pane closes.
 function ClaudeChat:showSettings()
-    UIManager:show(SettingsPane:new{
+    for _, w in ipairs(UIManager._window_stack) do
+        if w.widget.is_claudechat_settings then return end
+    end
+    UIManager:show(dofile(DIR .. "settings.lua"):new{
+        config = config, save = saveConfig,
+        models = MODELS, efforts = EFFORTS, default_model = DEFAULT_MODEL, default_effort = DEFAULT_EFFORT,
+        text_steps = TEXT_STEPS, text_value = textSetting, show_items = SHOW, shown = shown, shorten = shorten,
+        on_opening = editOpening,
         on_relay = function(on_saved) self:editRelay(on_saved) end,
         on_close = function()
             if self.view then self.view:applySettings() end
         end,
-    }, "full")
+    }, "ui")
 end
 
 -- A row of toggles: a grey label, then one button per option; tapping one ticks it and unticks the rest.

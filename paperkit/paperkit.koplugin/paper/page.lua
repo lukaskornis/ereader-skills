@@ -16,6 +16,7 @@ local Page = InputContainer:extend{
     title = "",
     icon = nil,
     actions = nil,
+    menu = nil,
     kit = nil,
 }
 
@@ -37,16 +38,18 @@ function Page:paintTo(bb, x, y)
     self.hits = {}
     local k = self.kit
     bb:paintRect(0, 0, self.dimen.w, self.dimen.h, k.WHITE)
-    local bar = k:topBar(bb, self.title, self.actions, { icon = self.icon })
+    local bar = k:topBar(bb, self.title, self.actions, { icon = self.icon, menu = self.menu })
     self.bar = bar
     self:target(bar.back, function() self:onBack() end)
     self:target(bar.wifi, function() self:toggleWifi() end)
+    if bar.menu then self:target(bar.menu, function() self:onMenu() end) end
     for i, r in ipairs(bar.actions) do self:target(r, function() self:onAction(i) end) end
     self:paintBody(bb, k:px(Kit.TOPBAR))
 end
 
 function Page:onBack() self:close() end
 function Page:onAction(i) end
+function Page:onMenu() end
 
 function Page:close()
     self.closed = true

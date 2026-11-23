@@ -40,7 +40,7 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 4. DONE: Word search on paperkit (mark icon, stat row, Continue button, kit toggles, size tiles, tile SOLVED card).
 5. DONE: Books on paperkit (browser, filter and detail are Pages; own kit.lua and icons retired; search still
    KOReader's InputDialog until the shared keyboard).
-6. Typewriter, Claude chat lists/dialogs, Sleep quote settings on paperkit where they have screens.
+6. DONE: Typewriter (tools and notes pages), Claude chat (chats list, two-place settings page) and Sleep quote settings on paperkit. Chat view and the typewriter writing surface stay their own canvases; text input dialogs stay stock until slice 7. Kit got Page `menu`/`onMenu` and plus and pencil icons.
 7. Shared keyboard component.
 8. Sudoku app (research best apps first with a sonnet subagent; logic.lua + golden tape; Shelf tile).
 9. Crossword app (same; needs keyboard; word list/clue source offline).

@@ -7,13 +7,11 @@ Append and backspace at the end only. No caret: moving it left A2 smears. Landsc
 by side; text turns over a whole page (spread) at a time, never scrolls.
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
-local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
-local Menu = require("ui/widget/menu")
 local lfs = require("libs/libkoreader-lfs")
 local RenderText = require("ui/rendertext")
 local UIManager = require("ui/uimanager")
@@ -22,10 +20,19 @@ local time = require("ui/time")
 local _ = require("gettext")
 local Screen = Device.screen
 
+local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+-- While a plugin loads, package.path holds only its own folder, so the shared paper kit is added by hand.
+local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+end
+local Pages = dofile(DIR .. "tools.lua")
+
 local MSC_RAW, KEY_MAGIC = 3, 0x54570000 -- "TW" + byte, written by tw-writer.lua
 local BACKSPACE, NEWLINE = 8, 10
 local FONTS = { sans = "NotoSans-Regular.ttf", serif = "NotoSerif-Regular.ttf" }
-local NOTES = "/mnt/onboard/notes"
+-- typewriter_notes_dir moves the notes folder (the emulator has no /mnt/onboard).
+local NOTES = G_reader_settings:readSetting("typewriter_notes_dir") or "/mnt/onboard/notes"
 local OLD_FILE = "/mnt/onboard/typewriter.txt"
 local CLEAN_DELAY = 2.5
 
@@ -63,6 +70,7 @@ function TypewriterWidget:init()
         lfs.mkdir(NOTES)
         if lfs.attributes(OLD_FILE, "mode") == "file" then os.rename(OLD_FILE, NOTES .. "/typewriter.txt") end
     end
+    self.notes_dir = NOTES
     self.utf8 = nil
     self:load(setting("file", NOTES .. "/typewriter.txt"))
 end
@@ -124,26 +132,7 @@ end
 
 function TypewriterWidget:browse()
     self:save()
-    local notes = {}
-    for name in lfs.dir(NOTES) do
-        local path = NOTES .. "/" .. name
-        if name:match("%.txt$") then
-            notes[#notes + 1] = { name = name:sub(1, -5), path = path, mtime = lfs.attributes(path, "modification") }
-        end
-    end
-    table.sort(notes, function(a, b) return a.mtime > b.mtime end)
-    local menu
-    local items = {}
-    for _, n in ipairs(notes) do
-        items[#items + 1] = {
-            text = (n.path == self.path and "● " or "") .. n.name,
-            mandatory = os.date("%d %b %H:%M", n.mtime),
-            callback = function() UIManager:close(menu) self:open(n.path) end,
-        }
-    end
-    menu = Menu:new{ title = _("Notes"), item_table = items, is_popout = false, is_borderless = true,
-        covers_fullscreen = true }
-    UIManager:show(menu)
+    UIManager:show(Pages.Notes:new{ writer = self }, "ui")
 end
 
 -- Swipes page back through earlier spreads; the next key jumps back to the last one.
@@ -273,8 +262,9 @@ function TypewriterWidget:onKeyByte(b)
     local t0 = time.now()
     -- Typing hides the toolbar; the page stays bare while writing.
     if self.toolbar then
-        UIManager:close(self.toolbar)
+        local toolbar = self.toolbar
         self.toolbar = nil
+        if not toolbar.closed then toolbar:close() end
     end
     if b >= 0x80 then
         -- UTF-8: a lead byte opens a sequence, continuation bytes fill it.
@@ -399,74 +389,10 @@ function TypewriterWidget:onShow()
     self.idle_cb = function() self:onIdle() end
 end
 
--- Toolbar strip: notes actions, layout toggles, close. The Aa icon opens the type rows below it.
+-- The tools page (a paper-kit Page, tools.lua): notes actions, layout, type rows, close.
 function TypewriterWidget:showSettings()
-    local function save(key, v) G_reader_settings:saveSetting("typewriter_" .. key, v) end
-    local function step(key, default, delta, lo, hi)
-        local v = setting(key, default) + delta
-        save(key, math.floor(math.min(hi, math.max(lo, v)) * 10 + 0.5) / 10)
-    end
-    local landscape = setting("orientation", "portrait") == "landscape"
-    local two = setting("columns", 2) == 2
-    local font = setting("font", "serif")
-    local wave = setting("waveform", "a2")
-    local icon_size = Screen:scaleBySize(36)
-    local dlg
-    local function action(fn)
-        return function()
-            UIManager:close(dlg)
-            fn()
-        end
-    end
-    local function change(fn)
-        return function()
-            fn()
-            UIManager:close(dlg)
-            self:applyRotation()
-            self:applySettings()
-            UIManager:setDirty(self, "ui")
-            self:showSettings()
-        end
-    end
-    local function icon(name, callback, enabled)
-        return { icon = name, icon_width = icon_size, icon_height = icon_size, callback = callback,
-            enabled = enabled ~= false }
-    end
-    local function stepper(label, key, default, delta, lo, hi)
-        return {
-            { text = "−", callback = change(function() step(key, default, -delta, lo, hi) end) },
-            { text = label .. " " .. setting(key, default), enabled = false },
-            { text = "+", callback = change(function() step(key, default, delta, lo, hi) end) },
-        }
-    end
-    local buttons = {{
-        icon("plus", action(function() self:newNote() end)),
-        icon("appbar.filebrowser", action(function() self:browse() end)),
-        icon("edit", action(function() self:saveAs() end)),
-        icon(landscape and "rotation.L.90CW" or "rotation.P.0UR", change(function()
-            save("orientation", landscape and "portrait" or "landscape") end)),
-        icon(two and "column.two" or "column.one", change(function() save("columns", two and 1 or 2) end),
-            landscape),
-        icon("appbar.textsize", change(function() self.type_open = not self.type_open end)),
-        icon("close", action(function() self:onClose() end)),
-    }}
-    if self.type_open then
-        table.insert(buttons, {
-            { text = (font == "sans" and "● " or "") .. "Sans", callback = change(function() save("font", "sans") end) },
-            { text = (font == "serif" and "● " or "") .. "Serif", callback = change(function() save("font", "serif") end) },
-            { text = wave == "a2" and "A2" or "DU", callback = change(function()
-                save("waveform", wave == "a2" and "du" or "a2") end) },
-        })
-        local row = {}
-        for _, part in ipairs({ stepper("Aa", "size", 24, 2, 10, 60), stepper("↕", "spacing", 1.4, 0.1, 1.0, 3.0),
-            stepper("↔", "margin", 40, 10, 0, 200) }) do
-            for _, btn in ipairs(part) do row[#row + 1] = btn end
-        end
-        table.insert(buttons, row)
-    end
-    dlg = ButtonDialog:new{ buttons = buttons }
-    self.toolbar = dlg
-    UIManager:show(dlg)
+    self.toolbar = Pages.Tools:new{ writer = self }
+    UIManager:show(self.toolbar, "ui")
 end
 
 function TypewriterWidget:onClose()
