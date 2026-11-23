@@ -9,7 +9,6 @@ external. Selecting text adds Claude buttons to the highlight dialog: in a chat 
 book they start a new chat about the passage.
 ]]
 local DataStorage = require("datastorage")
-local Device = require("device")
 local JSON = require("json")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
@@ -20,7 +19,6 @@ local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
 local _ = require("gettext")
 local T = ffiutil.template
-local Screen = Device.screen
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
 -- While a plugin loads, package.path holds only its own folder, so the shared paper kit is added by hand.
@@ -249,8 +247,9 @@ local function readAvailable(fd)
     return got > 0 and ffi.string(buffer, got) or ""
 end
 
--- Reading settings, all changed in the settings pane; size and margin are in unscaled pixels.
-local TEXT_DEFAULTS = { text_size = 24, line_spacing = 1.4, margin = 14 }
+-- Reading settings, all changed in the settings pane; size and margin are in unscaled pixels, margin being extra
+-- side inset on top of the kit's page margin.
+local TEXT_DEFAULTS = { text_size = 24, line_spacing = 1.4, margin = 0 }
 local TEXT_SIZE_MIN, TEXT_SIZE_MAX = 14, 40
 
 local function textSetting(cfg, key)
@@ -262,32 +261,11 @@ local function shown(cfg, key)
     return cfg[key] ~= false
 end
 
--- Up or down along a side edge runs what the reader's Gestures plugin has there (frontlight and warmth by
--- default); full-screen windows otherwise swallow those swipes before the reader sees them. The dispatched events
--- go to the top widget only, so the window lends them to the reader's UI while they run.
-local function edgeSlide(window, ges)
-    if ges.ges ~= "swipe" or (ges.direction ~= "north" and ges.direction ~= "south") then return false end
-    local ui = require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
-    local gestures = ui and ui.gestures and ui.gestures.data and ui.gestures.data.gesture_reader
-    if not gestures then return false end
-    local w = Screen:getWidth()
-    local left = G_defaults:readSetting("DSWIPE_ZONE_LEFT_EDGE")
-    local right = G_defaults:readSetting("DSWIPE_ZONE_RIGHT_EDGE")
-    local side = ges.pos.x < w * (left.x + left.w) and "left" or ges.pos.x >= w * right.x and "right"
-    if not side then return false end
-    local actions = gestures["one_finger_swipe_" .. side .. "_edge_" .. (ges.direction == "north" and "up" or "down")]
-    if not actions then return false end
-    window.active_widgets = { ui }
-    require("dispatcher"):execute(actions, { gesture = ges })
-    window.active_widgets = nil
-    return true
-end
-
 -- The chat view (view.lua), a paper-kit Page built on these helpers.
 local ChatView = dofile(DIR .. "view.lua"){
     config = config, save_config = saveConfig, text_setting = textSetting, shown = shown,
     text_size_min = TEXT_SIZE_MIN, text_size_max = TEXT_SIZE_MAX,
-    escape = escape, shorten = shorten, edge_slide = edgeSlide, steer = STEER, content_css = CONTENT_CSS,
+    escape = escape, shorten = shorten, steer = STEER, content_css = CONTENT_CSS,
 }
 
 -- Today's chats show the time, older ones the day: "17:52", "9 Nov".
@@ -389,7 +367,6 @@ function ClaudeChat:open()
     window = dofile(DIR .. "chats.lua"):new{
         list = listChats,
         short_date = shortDate,
-        edge_slide = edgeSlide,
         on_new = function() self:askNewChat() end,
         on_open = function(path) self:openChatView(path) end,
         on_rename = function(chat) self:renameChat(chat) end,

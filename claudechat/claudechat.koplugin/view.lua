@@ -123,15 +123,16 @@ function ChatView:init()
     self.index = self:exchangeCount()
 end
 
--- Text size, spacing and margin from the settings, and the body they leave under the bar and over the footer.
+-- Text size, spacing and margin from the settings, and the body they leave under the bar and over the footer. The
+-- body sits on the kit's page margin G; the margin setting is extra inset on top of it.
 function ChatView:layout()
     local cfg, k = lib.config(), self.kit
-    self.margin = Screen:scaleBySize(lib.text_setting(cfg, "margin"))
+    local G = k:px(Kit.G)
+    self.margin = G + Screen:scaleBySize(lib.text_setting(cfg, "margin"))
     self.font_size = Screen:scaleBySize(lib.text_setting(cfg, "text_size"))
     self.css = VIEW_CSS .. string.format("body { line-height: %.2f; }", lib.text_setting(cfg, "line_spacing"))
-    local G = k:px(Kit.G)
     self.footer_h = k:lineHeight("small") + G
-    local top = k:px(Kit.TOPBAR) + self.margin
+    local top = k:px(Kit.TOPBAR) + G
     self.body = Geom:new{ x = self.margin, y = top, w = self.dimen.w - 2 * self.margin,
         h = self.dimen.h - top - self.footer_h - G }
 end
@@ -189,7 +190,7 @@ function ChatView:paintFooter(bb)
     if lib.shown(cfg, "show_five_hour") and usage.five_hour then
         right = T(_("5h %1%"), math.floor(100 * usage.five_hour + 0.5))
     end
-    local x = math.max(k:px(Kit.G), self.margin)
+    local x = self.margin
     local base = self.dimen.h - k:px(Kit.G)
     local grey = Blitbuffer.COLOR_DARK_GRAY
     k:text(bb, left, "small", x, base, nil, grey)
@@ -288,9 +289,8 @@ function ChatView:turn(direction)
     end
 end
 
--- Up or down along a side edge runs the reader's own edge gestures; any other swipe on the text turns.
+-- A swipe on the text turns (Page has already run the edge swipes).
 function ChatView:swipe(ges)
-    if lib.edge_slide(self, ges) then return true end
     if not self:inBody(ges.pos) then return Kit.Input.onSwipe(self, nil, ges) end
     local forward = { west = 1, north = 1, east = -1, south = -1 }
     if not forward[ges.direction] then return true end

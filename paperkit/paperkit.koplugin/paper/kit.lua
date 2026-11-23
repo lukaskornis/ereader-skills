@@ -317,9 +317,11 @@ function Kit:topBar(bb, title, actions, opts)
         self:icon(bb, name, x, iy, ic)
         rects.actions[i] = { x = x - math.floor(gap / 2), y = 0, w = ic + gap, h = h }
     end
-    -- The title takes the room left of the right-hand items, cut with an ellipsis when long.
+    -- The title takes the room left of the right-hand items; a long one drops to the subtitle size before it is
+    -- cut with an ellipsis.
     local room = x - self:px(Kit.G) - title_x - title_w
-    title_w = title_w + self:text(bb, self:fit(title, "title", room), "title", title_x + title_w, base)
+    local role = self:textWidth(title, "title") <= room and "title" or "subtitle"
+    title_w = title_w + self:text(bb, self:fit(title, role, room), role, title_x + title_w, base)
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
     rects.back = back and { x = 0, y = 0, w = title_x + title_w, h = h } or nil
     return rects

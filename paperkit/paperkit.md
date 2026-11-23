@@ -140,7 +140,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Live top bar
 Back chevron (`{ back = false }` drops it on a home screen), optional icon (`{ icon = name }`) and title; action icons; clock, Wi-Fi, battery icon and
-number. `topBar` returns the back, Wi-Fi, battery, menu and action rects; `opts.menu` puts a foldout icon (settings) at the very right; a long title is cut with an ellipsis before the right-hand items. Text helpers: `fit` (ellipsis cut), `wrap` (lines, last one cut), `lineHeight`; `image` paints a picture file fitted in a box (cached; `freeImages` on close). No polling: the clock repaints at
+number. `topBar` returns the back, Wi-Fi, battery, menu and action rects; `opts.menu` puts a foldout icon (settings) at the very right; a long title drops to the subtitle size (same baseline) and only then is cut with an ellipsis before the right-hand items. Text helpers: `fit` (ellipsis cut), `wrap` (lines, last one cut), `lineHeight`; `image` paints a picture file fitted in a box (cached; `freeImages` on close). No polling: the clock repaints at
 each minute boundary (one scheduled task, dropped on suspend, rescheduled on resume); Wi-Fi and battery repaint on
 `NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A repaint only happens while the page is on top.
 Indicator cards: a tap on the clock, Wi-Fi or battery (`topBar` returns `clock`, `wifi`, `battery` rects) drops a

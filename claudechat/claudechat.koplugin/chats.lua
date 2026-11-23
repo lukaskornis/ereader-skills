@@ -1,7 +1,7 @@
 --[[--
 Claude chats: the Shelf's Claude tile. A paper-kit Page: a New chat button, then every chat newest first (title left,
-date right), a page at a time. Left and right swipes turn pages, up and down along a side edge run the reader's own
-gestures (`edge_slide`), a hold on a chat shows pencil and trash buttons inline at the right of its row (trash asks in the same row). The bar's settings icon opens the settings page.
+date right), a page at a time. Left and right swipes turn pages (Page runs the edge
+swipes), a hold on a chat shows pencil and trash buttons inline at the right of its row (trash asks in the same row). The bar's settings icon opens the settings page.
 --]]--
 
 local UIManager = require("ui/uimanager")
@@ -16,7 +16,6 @@ local Chats = Page:extend{
     menu = "settings",
     list = nil,        -- function() -> { { path, title, mtime } } newest first
     short_date = nil,  -- function(mtime) -> string
-    edge_slide = nil,  -- function(window, ges) -> true when it ran a gesture
     on_new = nil,
     on_open = nil,     -- function(path)
     on_rename = nil,   -- function(chat)
@@ -30,7 +29,6 @@ function Chats:init()
     self.page = 1
     self.chats = self.list()
     self.onSwipe = function(_, _, ges)
-        if self.edge_slide(self, ges) then return true end
         if ges.direction == "west" then self:turn(1) elseif ges.direction == "east" then self:turn(-1) end
         return true
     end
