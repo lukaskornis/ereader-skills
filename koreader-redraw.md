@@ -42,4 +42,5 @@ Read this before opening `frontend/ui/uimanager.lua`. Checked against the local 
 - `ink shot` and `ink render` read the framebuffer, which is always perfect. Trails, ghosts and blank spots exist only on the panel, so no screenshot shows them; only Lukas's eye does.
 - Measure the panel's real waveform times with `ink probe waveform` before trusting any "live time" constant. Aura One: A2 119-190 ms, UI 261-298 ms, flash 261-298 ms (blocking), A2 waking after ~1 s idle 326-368 ms. A refresh sent over pixels still updating leaves black or white trails.
 - A2 always leaves residue: anything driven with A2 needs one UI pass when the movement ends.
+- On the Mac, `panel.lua` (`panel.md`) simulates the panel with those times, so trails show in `emu panel shot` and `emu panel residue` counts them.
 - `ink replay FILE --count` uses the probed times for its "over live" counts once the probe ran in that KOReader session.
