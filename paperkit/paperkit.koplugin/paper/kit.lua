@@ -9,6 +9,7 @@ local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local IconWidget = require("ui/widget/iconwidget")
+local ImageWidget = require("ui/widget/imagewidget")
 local NetworkMgr = require("ui/network/manager")
 local Clock = require("paper.clock")
 local RenderText = require("ui/rendertext")
@@ -74,6 +75,70 @@ function Kit:text(bb, str, role, x, baseline, anchor, color)
     if anchor == "middle" then x = x - math.floor(w / 2) elseif anchor == "end" then x = x - w end
     RenderText:renderUtf8Text(bb, x, baseline, self:face(role), str, true, false, color or BLACK)
     return w
+end
+
+-- The longest start of str that fits w, with an ellipsis when cut.
+function Kit:fit(str, role, w)
+    if self:textWidth(str, role) <= w then return str end
+    local chars = {}
+    for ch in str:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    local lo, hi = 0, #chars
+    while lo < hi do
+        local mid = math.ceil((lo + hi) / 2)
+        if self:textWidth(table.concat(chars, "", 1, mid) .. "…", role) <= w then lo = mid else hi = mid - 1 end
+    end
+    return (table.concat(chars, "", 1, lo):gsub("%s+$", "")) .. "…"
+end
+
+function Kit:lineHeight(role)
+    return math.floor(self:face(role).size * 1.3 + 0.5)
+end
+
+-- Words wrapped into at most `lines` lines of width w, the last one cut with an ellipsis. The first baseline is
+-- `baseline`; returns the number of lines painted.
+function Kit:wrap(bb, str, role, x, baseline, w, lines, anchor, color)
+    local words, n, line = {}, 0, nil
+    for word in str:gmatch("%S+") do words[#words + 1] = word end
+    local lh = self:lineHeight(role)
+    local i = 1
+    while i <= #words and n < lines do
+        line = words[i]
+        i = i + 1
+        while i <= #words and self:textWidth(line .. " " .. words[i], role) <= w do
+            line = line .. " " .. words[i]
+            i = i + 1
+        end
+        n = n + 1
+        if n == lines and i <= #words then line = self:fit(line .. " " .. table.concat(words, " ", i), role, w) end
+        local lx = anchor == "middle" and x + math.floor(w / 2) or x
+        self:text(bb, self:fit(line, role, w), role, lx, baseline + (n - 1) * lh, anchor, color)
+    end
+    return n
+end
+
+-- A picture file fitted inside w x h, centred. Scaled copies are kept (a small cache), so repaints are cheap.
+local IMAGE_CACHE = 48
+function Kit:image(bb, file, x, y, w, h)
+    self.images = self.images or { n = 0 }
+    local key = file .. "|" .. w .. "x" .. h
+    local img = self.images[key]
+    if not img then
+        if self.images.n >= IMAGE_CACHE then
+            for k, v in pairs(self.images) do if k ~= "n" then v:free() end end
+            self.images = { n = 0 }
+        end
+        img = ImageWidget:new{ file = file, width = w, height = h, scale_factor = 0, file_do_cache = false }
+        self.images[key] = img
+        self.images.n = self.images.n + 1
+    end
+    local size = img:getSize()
+    img:paintTo(bb, x + math.floor((w - size.w) / 2), y + math.floor((h - size.h) / 2))
+    return size
+end
+
+function Kit:freeImages()
+    for k, v in pairs(self.images or {}) do if k ~= "n" then v:free() end end
+    self.images = nil
 end
 
 function Kit:iconFile(name)
@@ -166,7 +231,8 @@ end
 
 -- The shared top bar: back chevron and title, then the screen's action icons, time, Wi-Fi and battery level.
 -- actions: list of icon names, drawn right to left before the clock. opts.back = false drops the chevron (a home
--- screen); opts.icon puts an icon before the title (a themed app's own mark). The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
+-- screen); opts.icon puts an icon before the title (a themed app's own mark); opts.menu puts an icon at the very right
+-- for a foldout menu (settings), returned as rects.menu. The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
 -- { back, wifi, battery, actions = { [i] = rect } }; each covers at least the touch size.
 function Kit:topBar(bb, title, actions, opts)
     local G, ic = self:px(Kit.G), self:px(20)
@@ -184,13 +250,20 @@ function Kit:topBar(bb, title, actions, opts)
         self:icon(bb, opts.icon, title_x, iy, ic)
         title_w = ic + self:px(4)
     end
-    title_w = title_w + self:text(bb, title, "title", title_x + title_w, base)
     local pd = Device:getPowerDevice()
     local capacity = pd:getCapacity()
-    local x = self.w - G - self:text(bb, tostring(capacity), "normal", self.w - G, base, "end")
+    local right = self.w - G
+    local menu
+    if opts and opts.menu then
+        right = right - ic
+        self:icon(bb, opts.menu, right, iy, ic)
+        menu = { x = right - self:px(8), y = 0, w = self.w - right + self:px(8), h = h }
+        right = right - self:px(Kit.G)
+    end
+    local x = right - self:text(bb, tostring(capacity), "normal", right, base, "end")
     x = x - self:px(4) - ic
     self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, by, ic)
-    local rects = { battery = { x = x - self:px(2), y = 0, w = self.w - x + self:px(2), h = h }, actions = {} }
+    local rects = { battery = { x = x - self:px(2), y = 0, w = right - x + self:px(2), h = h }, menu = menu, actions = {} }
     x = x - self:px(8) - ic
     self:icon(bb, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", x, iy, ic)
     rects.wifi = { x = x - self:px(10), y = 0, w = ic + self:px(16), h = h }
@@ -203,6 +276,9 @@ function Kit:topBar(bb, title, actions, opts)
         self:icon(bb, name, x, iy, ic)
         rects.actions[i] = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }
     end
+    -- The title takes the room left of the right-hand items, cut with an ellipsis when long.
+    local room = x - self:px(Kit.G) - title_x - title_w
+    title_w = title_w + self:text(bb, self:fit(title, "title", room), "title", title_x + title_w, base)
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
     rects.back = back and { x = 0, y = 0, w = title_x + title_w, h = h } or nil
     return rects
@@ -246,6 +322,25 @@ function Kit:button(bb, x, y, w, h, label, sub, on)
     end
     if on then invertInside(self, bb, x, y, w, h) end
     return r
+end
+
+-- A multi-option switch: one raised frame split into icon segments, the chosen one inverted. For places whose
+-- states exclude each other (a bottom nav). Returns the segment rects.
+function Kit:switch(bb, x, y, w, h, icons, chosen)
+    self:raised(bb, x, y, w, h)
+    local s, rects = self:px(24), {}
+    for i, name in ipairs(icons) do
+        local sx = x + math.floor(w * (i - 1) / #icons)
+        local ex = x + math.floor(w * i / #icons)
+        if i > 1 then bb:paintRect(sx, y, self.line, h, BLACK) end
+        self:icon(bb, name, math.floor((sx + ex - s) / 2), y + math.floor((h - s) / 2), s)
+        rects[i] = { x = sx, y = y, w = ex - sx, h = h }
+    end
+    local r = rects[chosen]
+    if r then
+        bb:invertRect(r.x + self.line, y + self.line, r.w - self.line - (chosen == #icons and self.line or 0), h - 2 * self.line)
+    end
+    return rects
 end
 
 -- A small raised square with a minus or plus, the height of a bar.

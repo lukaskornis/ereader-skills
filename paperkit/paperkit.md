@@ -5,8 +5,8 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Parts
 - `paper/kit.lua`: `Kit.new(icon_dir)` — units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), the four
-  text sizes (a number in place of a role is a pixel size, for content scaled by its own layout such as board letters), icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (bottom nav; on =
-  inverted), app tile (icon over a label), patterns, ticked bar, stepper button, toggle, segments, the top bar, and
+  text sizes (a number in place of a role is a pixel size, for content scaled by its own layout such as board letters), icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (on = inverted), switch (bottom nav: icon segments in one
+  raised frame, the chosen one inverted), app tile (icon over a label), patterns, ticked bar, stepper button, toggle, segments, the top bar, and
   `Kit.Input` (taps and holds get x and y, steps, drags; repaints refresh only changed pixels, A2 for black and white).
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
@@ -19,7 +19,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Live top bar
 Back chevron (`{ back = false }` drops it on a home screen), optional icon (`{ icon = name }`) and title; action icons; clock, Wi-Fi, battery icon and
-number. `topBar` returns the back, Wi-Fi, battery and action rects. No polling: the clock repaints at
+number. `topBar` returns the back, Wi-Fi, battery, menu and action rects; `opts.menu` puts a foldout icon (settings) at the very right; a long title is cut with an ellipsis before the right-hand items. Text helpers: `fit` (ellipsis cut), `wrap` (lines, last one cut), `lineHeight`; `image` paints a picture file fitted in a box (cached; `freeImages` on close). No polling: the clock repaints at
 each minute boundary (one scheduled task, dropped on suspend, rescheduled on resume); Wi-Fi and battery repaint on
 `NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A tap on Wi-Fi toggles it (readers with a
 Wi-Fi toggle only; the emulator has none). A repaint only happens while the page is on top.

@@ -5,7 +5,8 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 ## Components
 - Build screens from the paper kit (`paperkit/paperkit.md`): every full screen extends `paper/page.lua`, which brings the live top bar.
 - If no component fits well, add one to the kit rather than drawing it inline. The right component is the most elegant and intuitive one, wastes the least space, and is still very easy to understand.
-- Kit parts: top bar, raised button, icon button (bottom nav), app tile, bar with ticks, stepper (− bar +), slide toggle, scene tile, ramp patterns, text on a baseline, icons.
+- Foldouts (settings menus) are not places: their icon goes at the very right of the top bar, not in the bottom nav. Left and right swipes move between neighbouring places once a screen has no more pages.
+- Kit parts: top bar, raised button, icon button, switch (bottom nav: one frame, places as icon segments, the current one inverted; never separate buttons for states that exclude each other), app tile, bar with ticks, stepper (− bar +), slide toggle, scene tile, ramp patterns, text on a baseline, icons.
 
 ## Grid and spacing
 - One spacing unit G (12 units on a 351-unit-wide screen). The page margin is G on all four sides. Gaps between elements are G; 2G or 3G splits categories.

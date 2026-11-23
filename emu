@@ -134,7 +134,7 @@ require('ui/uimanager'):sendEvent(Event:new('Gesture', {ges = 'tap', pos = Geom:
 cmd_open() {
     [ $# -eq 1 ] || die "open needs a plugin NAME, like glow"
     cmd_eval "local app = require('apps/filemanager/filemanager').instance or require('apps/reader/readerui').instance
-local p = app and app['$1']; if not (p and p.open) then return 'error: no plugin $1 with open()' end; p.open(); return 'opened'"
+local p = app and app['$1']; if not (p and p.open) then return 'error: no plugin $1 with open()' end; p:open(); return 'opened'"
 }
 
 cmd_replay() {
