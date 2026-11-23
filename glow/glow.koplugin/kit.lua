@@ -215,7 +215,6 @@ end
 -- area is the rect refreshed while stepping or dragging; without it the whole widget refreshes.
 local FAST_TAP_S = 0.4
 local REPEAT_FIRST_S, REPEAT_MIN_S, REPEAT_SPEEDUP = 0.4, 0.05, 0.8
-local DRAG_S = 0.05
 
 Kit.Input = {}
 
@@ -247,17 +246,22 @@ function Kit.Input:inputById(id)
     end
 end
 
+-- Moving controls skip the UI manager, as Paint does: the widget repaints straight into the screen and only
+-- the control's area refreshes with A2, the fastest waveform.
 function Kit.Input:inputRefresh(h)
     if self.closed then return end
     local area = h and h.area
-    if area then
-        UIManager:setDirty(self, function() return "fast", Geom:new(area) end)
-    else
+    if not area then
         UIManager:setDirty(self, "fast")
+        return
     end
+    self:paintTo(Screen.bb, 0, 0)
+    Screen:refreshA2(area.x, area.y, area.w, area.h)
 end
 
 -- Hits are rebuilt on each paint, so repeats look their control up again by id to step from the fresh value.
+function Kit.Input:inputBusy() return self.input_drag ~= nil or self.input_repeat ~= nil end
+
 function Kit.Input:inputStep(id, n)
     local h = self:inputById(id)
     if not h then return end
@@ -265,14 +269,15 @@ function Kit.Input:inputStep(id, n)
     self:inputRefresh(h)
 end
 
--- The fast waveform leaves ghosts of every position it passed, so the control gets one clean refresh at lift.
+-- A2 leaves ghosts of every position it passed, and a partial refresh only drives changed pixels, so the
+-- control gets one flashing refresh at lift.
 function Kit.Input:inputStop()
     local id = self.input_drag or self.input_repeat_id
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
     self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
     local h = id and not self.closed and self:inputById(id)
-    if h and h.area then UIManager:setDirty(self, function() return "ui", Geom:new(h.area) end) end
+    if h and h.area then UIManager:setDirty(self, function() return "flashui", Geom:new(h.area) end) end
 end
 
 function Kit.Input:onTouch(_, ges)
@@ -285,7 +290,7 @@ function Kit.Input:onTouch(_, ges)
     return true
 end
 
--- Light writes cost a few ms each, so a drag applies its latest position at most every DRAG_S.
+-- Pan events arrive faster than a repaint, so a drag applies only the latest position once per input batch.
 function Kit.Input:inputDragTo(x)
     self.input_x = x
     if self.input_flush then return end
@@ -296,7 +301,7 @@ function Kit.Input:inputDragTo(x)
         h.drag(self.input_x)
         self:inputRefresh(h)
     end
-    UIManager:scheduleIn(DRAG_S, self.input_flush)
+    UIManager:nextTick(self.input_flush)
 end
 
 function Kit.Input:onPan(_, ges)
