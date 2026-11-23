@@ -41,6 +41,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Content text (long texts) is selectable like a book: copy, highlight, dictionary, Claude explain.
 - Never frozen, never silent: every long job runs off the UI thread and shows state (changing icon, bar or toast); every input is acknowledged. No internet or a dead provider must not break anything: fall back to a simple substitute, log the error, show it, keep the UI alive.
 - Details (2026-11-23 review): button shadow exactly as wide as the button; bold serif so text weighs like the 2 px lines; slider ticks inside the bar as dotted lines of line weight (white over the fill); toggles are slide switches marked I and O; top-bar icons (back chevron, Wi-Fi, battery) one size and stroke; stroke width equals the gaps and padding inside icons; no miniature or overlapping elements; no hints about what a tap does, the control must say it.
+- Component library: `glow/glow.koplugin/kit.lua` (paper kit) holds the house-style parts; new apps start from it, and it moves to a shared place when a second app uses it.
 - LED (RGB): red error, orange autonomous dev traffic, faint green charging, periodic green blink when full, cyan downloading, blue syncing.
 - Test on the Mac in the KOReader emulator; the reader only for the final manual check.
 

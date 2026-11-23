@@ -13,7 +13,8 @@ local ffiUtil = require("ffi/util")
 local time = require("ui/time")
 local _ = require("gettext")
 
-local Logic = dofile(debug.getinfo(1, "S").source:match("^@(.*/)") .. "logic.lua")
+local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+local Logic = dofile(DIR .. "logic.lua")
 
 local SENSOR = "/sys/bus/i2c/devices/0-005a/psals_data"
 local QUIET_S = 30
@@ -119,6 +120,7 @@ local function commit(b, w)
         powerd:stateChanged()
     end
     committing = false
+    if orig.on_change then orig.on_change() end
 end
 
 local function fadeTo(b1, w1)
@@ -235,35 +237,125 @@ UIManager.broadcastEvent = function(this, event)
     return orig.broadcastEvent(this, event)
 end
 
+local api
+local Kit = dofile(DIR .. "kit.lua")
+local Panel = dofile(DIR .. "panel.lua")
+local function openPanel()
+    UIManager:show(Panel:new{ api = api, kit = Kit.new(DIR .. "icons") })
+end
+
+
+local function setAuto(on)
+    cfg().auto = on
+    save()
+    held_until = 0
+    if autoOn() then
+        scheduleCheck()
+    elseif auto_off then
+        setAutoOff(false)
+        powerd:turnOnFrontlight()
+    end
+end
+
+local function setRedder(on)
+    cfg().redder = on
+    save()
+    if powerd:isFrontlightOn() then fl:setNaturalBrightness(nil, nil) end
+end
+
+-- What the panel reads and calls. Its changes go through powerd like KOReader's own light dialog,
+-- so they are learned the same way.
+local last_vis
+local previewing = false
+local function currentB() return powerd:isFrontlightOn() and round(fl.current_brightness) or 0 end
+local function currentW() return round(powerd:frontlightWarmth()) end
+
+api = {}
+-- Called after a fade lands, so an open panel repaints.
+function api.watch(fn) orig.on_change = fn end
+function api.readVis()
+    last_vis = sampleVis()
+    return last_vis
+end
+function api.state()
+    local c = cfg()
+    return { b = currentB(), w = currentW(), auto = autoOn(), redder = c.redder, scenes = c.scenes,
+        stops = c.stops, stop_names = Logic.STOP_NAMES,
+        nearest = last_vis and Logic.nearestScene(c, last_vis) }
+end
+function api.nearestStop(t) return round(t * (#cfg().stops - 1)) + 1 end
+function api.setBrightness(b)
+    if b == 0 then
+        powerd:turnOffFrontlight()
+    elseif powerd:isFrontlightOn() then
+        powerd:setIntensity(b)
+    else
+        powerd.fl_intensity = b
+        powerd:turnOnFrontlight()
+    end
+    powerd:updateResumeFrontlightState()
+end
+function api.setWarmth(w) powerd:setWarmth(w) end
+function api.teach(scene)
+    local vis = sampleVis()
+    if not vis then return end
+    last_vis = vis
+    Logic.teach(cfg(), scene, vis)
+    save()
+    held_until, user_off = 0, false
+    local tb, tt = Logic.target(cfg(), vis)
+    local wmax = powerd.fl_warmth_max
+    setAutoOff(round(tb) == 0)
+    fadeTo(round(tb), round(tt * wmax))
+end
+function api.storeScene(scene)
+    local s = cfg().scenes[scene]
+    s.b, s.t = currentB(), currentW() / powerd.fl_warmth_max
+    save()
+end
+api.setAuto = setAuto
+api.setRedder = setRedder
+-- The light shows one stop at a readable brightness while it is edited.
+function api.previewStop(i)
+    stopFade()
+    previewing = true
+    local preview = { stops = { cfg().stops[i] }, redder = false }
+    local r, g, w = Logic.channels(preview, math.max(currentB(), 20), 0)
+    setString(fl.frontlight_red, r)
+    setString(fl.frontlight_green, g)
+    setString(fl.frontlight_white, w)
+end
+function api.endPreview()
+    if not previewing then return end
+    previewing = false
+    if powerd:isFrontlightOn() then fl:setNaturalBrightness(nil, nil) else show(0, 0) end
+end
+function api.setStop(i, key, v)
+    cfg().stops[i][key] = v
+    save()
+    api.previewStop(i)
+end
+function api.resetStops()
+    cfg().stops = Logic.defaults().stops
+    save()
+end
+
 local glow_menu = {
     text = _("Glow"),
     sub_item_table = {
+        { text = _("Open Glow"), callback = openPanel, separator = true },
         {
             text = _("Follow the room"),
             help_text = _("The front light follows the room light. It learns from each change you make, and waits 10 minutes after one."),
             enabled_func = function() return has_sensor end,
             checked_func = autoOn,
-            callback = function()
-                cfg().auto = not autoOn()
-                save()
-                held_until = 0
-                if autoOn() then
-                    scheduleCheck()
-                elseif auto_off then
-                    setAutoOff(false)
-                    powerd:turnOnFrontlight()
-                end
-            end,
+            callback = function() setAuto(not autoOn()) end,
         },
         {
             text = _("Redder when dim"),
             help_text = _("The dimmer the light, the further its colour slides toward red."),
             checked_func = function() return cfg().redder end,
-            callback = function()
-                cfg().redder = not cfg().redder
-                save()
-                if powerd:isFrontlightOn() then fl:setNaturalBrightness(nil, nil) end
-            end,
+            callback = function() setRedder(not cfg().redder) end,
         },
     },
 }
@@ -287,4 +379,5 @@ if powerd:isFrontlightOn() then fl:setNaturalBrightness(nil, nil) end
 
 return WidgetContainer:extend{
     name = "glow",
+    open = function() openPanel() end,
 }

@@ -19,9 +19,17 @@ Install: copy `glow.koplugin` to `plugins/`, and add `glow = true` to EAGER in `
 - Config: `glow` in settings.reader.lua (Logic.defaults() shape plus `auto`); `glow_auto_off` remembers a
   light Glow turned off. The Shelf's own Sensor light mode fights Glow; keep it Off.
 
+## Panel (2026-11-23)
+- Opened from the Shelf's Apps tile (bulb) or Settings > Device > Glow > Open Glow. Design: `mock-panel.svg` (round 2), built with the paper kit.
+- Main page: room meter (where the reading sits between the scene anchors), scene tiles (tap: this room is it, teaches the anchor and fades to its light; hold: store the current light in that scene), brightness and colour steppers (tap the bar to jump, − + to step 1 and 5), Follow the room and Redder when dim switches, Colours.
+- Colours page: a tab per stop (the light previews that stop at the current brightness, at least 20), R G W bars step 5, Reset to the default ramp. Leaving restores the light.
+- Panel changes go through powerd like KOReader's light dialog, so they are learned the same way.
+
 ## Files
 - `logic.lua`: pure logic, no KOReader requires. `luajit glow/logic_test.lua` checks it against
   `tape.golden` (`GLOW_TAPE=write` rewrites the tape after an intended change).
+- `kit.lua`: the paper kit, house-style components painted on a 351-unit grid (top bar, raised button, ticked bar, I/O toggle, stop patterns, text on baselines). Shared library candidate for other apps.
+- `panel.lua`: the panel's two pages and their tap targets.
 - `main.lua`: hooks, sensor, fade, menu. Hooks wrap originals kept in `_G.GLOW_ORIGINALS`, so `ink reload glow` works.
 
 ## Verified (2026-11-23, Aura One)
