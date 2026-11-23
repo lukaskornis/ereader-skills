@@ -148,13 +148,13 @@ function Browser:buttonRows(bb, items, y, max_rows)
         local w = k:textWidth(item.label, "subtitle") + 2 * G
         if x > G and x + w > self.dimen.w - G then
             if max_rows and row >= max_rows then break end
-            x, y, row = G, y + bh + k:px(Kit.SHADOW) + G, row + 1
+            x, y, row = G, y + bh + G, row + 1
         end
-        local r = k:button(bb, x, y, w, bh, item.label, nil, item.on)
+        local r = k:accent(bb, x, y, w, bh, item.label, { on = item.on })
         self:target(r, item.tap)
         x = x + w + G
     end
-    return y + bh + k:px(Kit.SHADOW) + G
+    return y + bh + G
 end
 
 function Browser:paintHome(bb, top)
@@ -315,16 +315,15 @@ function Browser:paintFooter(bb, y)
     bb:paintRect(0, y, W, k.line, Kit.BLACK)
     local base = y + math.floor(h / 2 + k:px(Kit.SIZES.normal * 0.35))
     local s = k:px(20)
-    local iy = base - s + k:px(3)
     local paging = self.paging
     local label = paging.page .. " / " .. paging.count .. (self.next_page and "+" or "")
     local lw = k:text(bb, label, "normal", math.floor(W / 2), base, "middle")
     local lx = math.floor((W - lw) / 2) - G - s
     local rx = math.floor((W + lw) / 2) + G
-    k:icon(bb, "chevron-left", lx, iy, s)
-    k:icon(bb, "chevron-right", rx, iy, s)
-    self:target({ x = lx - G, y = y, w = s + 2 * G, h = h }, function() self:turn(-1) end)
-    self:target({ x = rx - G, y = y, w = s + 2 * G, h = h }, function() self:turn(1) end)
+    local side = k:px(Kit.TOUCH)
+    local sy = y + math.floor((h - side) / 2)
+    self:target(k:iconButton(bb, lx + s - side, sy, side, side, "chevron-left"), function() self:turn(-1) end)
+    self:target(k:iconButton(bb, rx, sy, side, side, "chevron-right"), function() self:turn(1) end)
     local side = lx - 3 * G
     local status = self:statusText()
     if status then

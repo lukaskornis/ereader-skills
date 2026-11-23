@@ -1,6 +1,7 @@
 -- Page: the full-screen base every paper screen extends. Paints white, the live top bar, then paintBody.
 -- The bar stays true without polling: the clock repaints at each minute boundary (one scheduled task),
--- Wi-Fi and battery repaint on KOReader's network and charging events, and a tap on Wi-Fi toggles it.
+-- Wi-Fi and battery repaint on KOReader's network and charging events. A tap on the clock, Wi-Fi or battery opens
+-- its card (date and uptime; network and an on/off toggle; charge and state).
 -- A subclass sets title (icon, a mark before it; actions, icon names for the bar), overrides paintBody(bb, top) and adds its
 -- tap targets there with target(); onBack closes by default, onAction(i) gets the bar's action taps.
 local Device = require("device")
@@ -41,37 +42,93 @@ function Page:paintTo(bb, x, y)
     local bar = k:topBar(bb, self.title, self.actions, { icon = self.icon, menu = self.menu })
     self.bar = bar
     self:target(bar.back, function() self:onBack() end)
-    self:target(bar.wifi, function() self:toggleWifi() end)
     if bar.menu then self:target(bar.menu, function() self:onMenu() end) end
     for i, r in ipairs(bar.actions) do self:target(r, function() self:onAction(i) end) end
+    local bar_hits = #self.hits
     self:paintBody(bb, k:px(Kit.TOPBAR))
-end
-
--- An action menu over the page (a hold's more options, a confirm): a raised panel G in from the sides, its top at y,
--- with a title line and one row of text buttons { {label, fn} }. Paint it last; a tap outside calls on_outside.
--- Returns the panel's height, so a caller can place it above a row instead (actionsHeight first).
-function Page:actionsHeight()
-    local k = self.kit
-    return 2 * k:px(Kit.G) + 2 * k:px(Kit.BUTTON) + k:px(Kit.SHADOW)
-end
-
-function Page:paintActions(bb, y, title, buttons, on_outside)
-    local k = self.kit
-    local G, bh, W = k:px(Kit.G), k:px(Kit.BUTTON), self.dimen.w
-    local x, w, h = G, W - 2 * G, self:actionsHeight()
-    local noop = function() end
-    self:target({ x = 0, y = 0, w = W, h = self.dimen.h }, on_outside, noop)
-    self:target({ x = x, y = y, w = w, h = h }, noop, noop)
-    bb:paintRect(0, y - G, W, h + 2 * G, Kit.WHITE)
-    k:raised(bb, x, y, w, h)
-    local inner = w - 2 * G
-    k:text(bb, k:fit(title, "subtitle", inner), "subtitle", x + G, y + G + math.floor(bh / 2 + k:px(Kit.SIZES.subtitle * 0.35)))
-    local n = #buttons
-    local bw = math.floor((inner - (n - 1) * G) / n)
-    for i, b in ipairs(buttons) do
-        self:target(k:button(bb, x + G + (i - 1) * (bw + G), y + G + bh, bw, bh, b[1]), b[2])
+    -- While a card is open the body takes no input: any tap outside the card only closes it.
+    if self.card then
+        for i = #self.hits, bar_hits + 1, -1 do self.hits[i] = nil end
+        self:paintCard(bb)
     end
-    return h
+    -- Indicators open their card from every page; added last so a card's own controls never shadow them.
+    for _, name in ipairs{ "clock", "wifi", "battery" } do
+        if bar[name] then self:target(bar[name], function() self:toggleCard(name) end) end
+    end
+end
+
+-- Indicator cards: a tap on the bar's clock, Wi-Fi or battery drops a paper card under it with more context and
+-- the related control; a tap outside closes it. Kit.Input's diff refreshes only the card's pixels.
+function Page:toggleCard(name)
+    self.card = self.card ~= name and name or nil
+end
+
+local function uptime()
+    local f = io.open("/proc/uptime", "r")
+    if not f then return nil end
+    local s = f:read("*number")
+    f:close()
+    if not s then return nil end
+    local d, h, m = math.floor(s / 86400), math.floor(s % 86400 / 3600), math.floor(s % 3600 / 60)
+    if d > 0 then return string.format("Up %d d %d h", d, h) end
+    return string.format("Up %d h %d min", h, m)
+end
+
+function Page:cardLines()
+    local name = self.card
+    if name == "clock" then
+        local twelve = G_reader_settings:isTrue("twelve_hour_clock")
+        return { { os.date(twelve and "%I:%M %p" or "%H:%M"):gsub("^0", ""), "title" },
+            { os.date("%A %d %B"):gsub(" 0", " "), "subtitle" }, uptime() and { uptime(), "small" } or nil }
+    elseif name == "wifi" then
+        local state = "Off"
+        if NetworkMgr:isWifiOn() then
+            local net = NetworkMgr:isConnected() and NetworkMgr:getCurrentNetwork()
+            state = net and net.ssid or "Not connected"
+        end
+        return { { "Wi-Fi", "subtitle", toggle = NetworkMgr:isWifiOn() }, { state, "normal" } }
+    end
+    local pd = Device:getPowerDevice()
+    local charging = pd:isCharging()
+    local capacity = pd:getCapacity()
+    local state = charging and "Charging" or (capacity >= 100 and "Full" or "On battery")
+    return { { capacity .. "%", "title" }, { state, "subtitle" }, { bar = capacity / 100 } }
+end
+
+function Page:paintCard(bb)
+    local k = self.kit
+    local G, W, H = k:px(Kit.G), self.dimen.w, self.dimen.h
+    local w = math.min(W - 2 * G, k:px(200))
+    local x, y = W - G - w, k:px(Kit.TOPBAR) - k.line
+    local lines = self:cardLines()
+    local h = G
+    for _, l in ipairs(lines) do
+        h = h + (l.bar and k:px(Kit.BAR_H) or l.toggle ~= nil and k:px(26) or k:lineHeight(l[2])) + G
+    end
+    local noop = function() end
+    self:target({ x = 0, y = 0, w = W, h = H }, function() self.card = nil end, noop)
+    self:target({ x = x, y = y, w = w, h = h }, noop, noop)
+    bb:paintRect(x - G, y + k.line, w + G, h + G, Kit.WHITE)
+    k:raised(bb, x, y, w, h)
+    local cy = y + G
+    for _, l in ipairs(lines) do
+        if l.bar then
+            k:bar(bb, x + G, cy, w - 2 * G, l.bar, 10)
+            cy = cy + k:px(Kit.BAR_H) + G
+        elseif l.toggle ~= nil then
+            local th = k:px(26)
+            k:text(bb, l[1], l[2], x + G, cy + th - k:px(6))
+            local tr = k:toggle(bb, x + w - G - k:px(52), cy, l.toggle)
+            if Device:hasWifiToggle() then
+                self:target({ x = x, y = cy - math.floor(G / 2), w = w, h = tr.h + G }, function() self:toggleWifi() end)
+            end
+            cy = cy + th + G
+        else
+            local lh = k:lineHeight(l[2])
+            k:text(bb, k:fit(l[1], l[2], w - 2 * G), l[2], x + G, cy + math.floor(lh * 0.78))
+            cy = cy + lh + G
+        end
+    end
 end
 
 function Page:onBack() self:close() end

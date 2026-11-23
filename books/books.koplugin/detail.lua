@@ -133,10 +133,8 @@ function Detail:paintBody(bb, top)
     local by = H - G - k:px(Kit.SHADOW) - bh
     local status_base = by - G
     local s = k:px(20)
-    local dbase = y + math.floor(bh / 2 + k:px(Kit.SIZES.normal * 0.35))
-    k:icon(bb, self.expanded and "chevron-up" or "chevron-down", G, dbase - s + k:px(3), s)
-    local dw = k:text(bb, "Details", "normal", G + s + k:px(6), dbase)
-    self:target({ x = 0, y = y, w = 2 * G + s + k:px(6) + dw, h = bh }, function()
+    local dw = k:textWidth("Details", "subtitle") + s + k:px(6) + 2 * G
+    self:target(k:accent(bb, G, y, dw, bh, "Details", { icon = self.expanded and "chevron-up" or "chevron-down" }), function()
         self.expanded = not self.expanded
         self:refresh()
     end)
@@ -169,7 +167,7 @@ function Detail:paintBody(bb, top)
         self:target(r, function() self:openBook(path) end)
         self:target(k:iconButton(bb, W - G - bh, by, bh, bh, "trash"), function() self:confirmRemove(path) end)
     else
-        self:target(k:button(bb, G, by, W - 2 * G, bh, "Download", nil, true), function() self:download() end)
+        self:target(k:button(bb, G, by, W - 2 * G, bh, "Download"), function() self:download() end)
     end
 end
 

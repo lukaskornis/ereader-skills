@@ -49,15 +49,18 @@ function Tools:label(bb, y, text)
     return k:px(Kit.G + 92)
 end
 
--- Two or more exclusive choices as buttons; the chosen one inverted.
+-- Two or more exclusive choices as one kit switch; the chosen one inverted.
 function Tools:choices(bb, y, text, options, chosen, pick)
     local k = self.kit
     local G, bh = k:px(Kit.G), k:px(Kit.BUTTON)
     local x0 = self:label(bb, y, text)
-    local w = math.floor((self.dimen.w - G - x0 - (#options - 1) * G) / #options)
+    local items, chosen_i = {}, nil
     for i, o in ipairs(options) do
-        local r = k:button(bb, x0 + (i - 1) * (w + G), y, w, bh, o.label, nil, o.key == chosen)
-        self:target(r, function() pick(o.key) end)
+        items[i] = { label = o.label }
+        if o.key == chosen then chosen_i = i end
+    end
+    for i, r in ipairs(k:switch(bb, x0, y, self.dimen.w - G - x0, bh, items, chosen_i)) do
+        self:target(r, function() pick(options[i].key) end)
     end
     return y + bh + k:px(Kit.SHADOW) + G
 end
@@ -73,8 +76,8 @@ function Tools:stepper(bb, y, text, key, default, delta, lo, hi, format)
         save(key, v)
         self:refresh()
     end
-    self:target(k:button(bb, x0, y, bh, bh, "−"), function() step(-delta) end)
-    self:target(k:button(bb, right - bh, y, bh, bh, "+"), function() step(delta) end)
+    self:target(k:accent(bb, x0, y, bh, bh, "−", { square = true }), function() step(-delta) end)
+    self:target(k:accent(bb, right - bh, y, bh, bh, "+", { square = true }), function() step(delta) end)
     k:text(bb, string.format(format, value), "subtitle", math.floor((x0 + bh + right - bh) / 2),
         y + math.floor(bh / 2 + k:px(Kit.SIZES.subtitle * 0.35)), "middle")
     return y + bh + k:px(Kit.SHADOW) + G

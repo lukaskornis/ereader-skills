@@ -170,6 +170,20 @@ function Kit:raised(bb, x, y, w, h, fill)
     return { x = x, y = y, w = w, h = h + self:px(Kit.SHADOW) }
 end
 
+-- A dotted frame at line weight: a disabled button's outline.
+function Kit:dotted(bb, x, y, w, h)
+    bb:paintRect(x, y, w, h, WHITE)
+    local l = self.line
+    for px = x, x + w - l, 2 * l do
+        bb:paintRect(px, y, l, l, BLACK)
+        bb:paintRect(px, y + h - l, l, l, BLACK)
+    end
+    for py = y, y + h - l, 2 * l do
+        bb:paintRect(x, py, l, l, BLACK)
+        bb:paintRect(x + w - l, py, l, l, BLACK)
+    end
+end
+
 -- Colour patterns for the ramp stops, at line weight: blank, dots, diagonal hatch, solid.
 Kit.PATTERNS = { "blank", "dots", "hatch", "solid" }
 function Kit:pattern(bb, x, y, w, h, kind)
@@ -233,7 +247,7 @@ end
 -- actions: list of icon names, drawn right to left before the clock. opts.back = false drops the chevron (a home
 -- screen); opts.icon puts an icon before the title (a themed app's own mark); opts.menu puts an icon at the very right
 -- for a foldout menu (settings), returned as rects.menu. The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
--- { back, wifi, battery, actions = { [i] = rect } }; each covers at least the touch size.
+-- { back, clock, wifi, battery, menu, actions = { [i] = rect } }; each covers at least the touch size.
 function Kit:topBar(bb, title, actions, opts)
     -- One gap between every item, a smaller one between an icon and its own number.
     local G, ic, gap, pair = self:px(Kit.G), self:px(20), self:px(14), self:px(4)
@@ -270,7 +284,9 @@ function Kit:topBar(bb, title, actions, opts)
     rects.wifi = { x = x - math.floor(gap / 2), y = 0, w = ic + gap, h = h }
     if Clock.trusted() then
         local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
-        x = x - gap - self:text(bb, clock, "normal", x - gap, base, "end")
+        local cw = self:text(bb, clock, "normal", x - gap, base, "end")
+        rects.clock = { x = x - gap - cw - math.floor(gap / 2), y = 0, w = cw + gap, h = h }
+        x = x - gap - cw
     end
     for i, name in ipairs(actions or {}) do
         x = x - gap - ic
@@ -290,13 +306,35 @@ local function invertInside(self, bb, x, y, w, h)
     bb:invertRect(x + self.line, y + self.line, w - 2 * self.line, h - 2 * self.line)
 end
 
--- A raised button with one centred icon; on = chosen (inverted), as in a bottom nav.
-function Kit:iconButton(bb, x, y, w, h, icon, on)
-    local r = self:raised(bb, x, y, w, h)
-    local s = self:px(24)
-    self:icon(bb, icon, x + math.floor((w - s) / 2), y + math.floor((h - s) / 2), s)
-    if on then invertInside(self, bb, x, y, w, h) end
-    return r
+-- An icon button: a small flat square (no shadow) centred in the space x, y, w, h, side the space's shorter edge.
+-- on = chosen (inverted); disabled = dotted frame. Returns the square.
+function Kit:iconButton(bb, x, y, w, h, icon, on, disabled)
+    local side = math.min(w, h)
+    local sx, sy = x + math.floor((w - side) / 2), y + math.floor((h - side) / 2)
+    if disabled then self:dotted(bb, sx, sy, side, side) else self:box(bb, sx, sy, side, side) end
+    local s = side >= self:px(Kit.BUTTON) and self:px(24) or self:px(20)
+    self:icon(bb, icon, sx + math.floor((side - s) / 2), sy + math.floor((side - s) / 2), s)
+    if on then invertInside(self, bb, sx, sy, side, side) end
+    return { x = sx, y = sy, w = side, h = side }
+end
+
+-- An accent (secondary) button: a flat frame, no shadow, sized to its label (and optional icon before it) with G
+-- either side, centred in the space x, y, w, h. opts: icon, on (inverted), disabled (dotted frame), square (side h, for
+-- a − or +). Returns the frame.
+function Kit:accent(bb, x, y, w, h, label, opts)
+    opts = opts or {}
+    local G, s = self:px(Kit.G), self:px(20)
+    local iw = opts.icon and s + (label ~= "" and self:px(6) or 0) or 0
+    local cw = iw + (label ~= "" and self:textWidth(label, "subtitle") or 0)
+    local bw = opts.square and math.min(w, h) or math.min(w, math.max(self:px(Kit.TOUCH), cw + 2 * G))
+    local bx = x + math.floor((w - bw) / 2)
+    if label ~= "" and cw + 2 * G > bw then label = self:fit(label, "subtitle", bw - 2 * G - iw); cw = bw - 2 * G end
+    if opts.disabled then self:dotted(bb, bx, y, bw, h) else self:box(bb, bx, y, bw, h) end
+    local cx = bx + math.floor((bw - cw) / 2)
+    if opts.icon then self:icon(bb, opts.icon, cx, y + math.floor((h - s) / 2), s) end
+    if label ~= "" then self:text(bb, label, "subtitle", cx + iw, y + math.floor(h / 2 + self:px(Kit.SIZES.subtitle * 0.35))) end
+    if opts.on then invertInside(self, bb, bx, y, bw, h) end
+    return { x = bx, y = y, w = bw, h = h }
 end
 
 -- A raised app tile: big icon over a subtitle label.
@@ -309,9 +347,17 @@ function Kit:tile(bb, x, y, w, h, icon, label)
     return r
 end
 
--- A raised text button: label (subtitle) centred, or over a small second line; on = chosen (inverted).
-function Kit:button(bb, x, y, w, h, label, sub, on)
-    local r = self:raised(bb, x, y, w, h)
+-- The primary button, one per screen: raised, label (subtitle) centred, or over a small second line; on = chosen
+-- (inverted); disabled = a dotted frame with no shadow (the rect keeps the shadow's room, so nothing moves).
+function Kit:button(bb, x, y, w, h, label, sub, on, disabled)
+    local r
+    if disabled then
+        self:dotted(bb, x, y, w, h)
+        bb:paintRect(x, y + h, w, self:px(Kit.SHADOW), WHITE)
+        r = { x = x, y = y, w = w, h = h + self:px(Kit.SHADOW) }
+    else
+        r = self:raised(bb, x, y, w, h)
+    end
     local mid = x + math.floor(w / 2)
     if sub then
         local gap = self:px(4)
@@ -325,29 +371,47 @@ function Kit:button(bb, x, y, w, h, label, sub, on)
     return r
 end
 
--- A multi-option switch: one raised frame split into icon segments, the chosen one inverted. For places whose
--- states exclude each other (a bottom nav). Returns the segment rects.
-function Kit:switch(bb, x, y, w, h, icons, chosen)
-    self:raised(bb, x, y, w, h)
+-- A multi-option switch for every choice whose states exclude each other: one raised frame split into segments, the
+-- chosen one inverted. Items are icon names, or { label = text } for words. cols wraps them into a grid of rows of
+-- height h, still one frame (many options). Returns the segment rects.
+function Kit:switch(bb, x, y, w, h, items, chosen, cols)
+    cols = cols or #items
+    local nrows = math.ceil(#items / cols)
+    self:raised(bb, x, y, w, h * nrows)
     local s, rects = self:px(24), {}
-    for i, name in ipairs(icons) do
-        local sx = x + math.floor(w * (i - 1) / #icons)
-        local ex = x + math.floor(w * i / #icons)
-        if i > 1 then bb:paintRect(sx, y, self.line, h, BLACK) end
-        self:icon(bb, name, math.floor((sx + ex - s) / 2), y + math.floor((h - s) / 2), s)
-        rects[i] = { x = sx, y = y, w = ex - sx, h = h }
+    local function rowCount(row) return math.min(cols, #items - row * cols) end
+    for i, item in ipairs(items) do
+        local row, col = math.floor((i - 1) / cols), (i - 1) % cols
+        local n = rowCount(row)
+        local sx = x + math.floor(w * col / n)
+        local ex = x + math.floor(w * (col + 1) / n)
+        local sy = y + row * h
+        if col > 0 then bb:paintRect(sx, sy, self.line, h, BLACK) end
+        if row > 0 and col == 0 then bb:paintRect(x, sy, w, self.line, BLACK) end
+        if type(item) == "table" then
+            local label = self:fit(item.label, "subtitle", ex - sx - 2 * self:px(4))
+            self:text(bb, label, "subtitle", math.floor((sx + ex) / 2), sy + math.floor(h / 2 + self:px(Kit.SIZES.subtitle * 0.35)), "middle")
+        else
+            self:icon(bb, item, math.floor((sx + ex - s) / 2), sy + math.floor((h - s) / 2), s)
+        end
+        rects[i] = { x = sx, y = sy, w = ex - sx, h = h }
     end
     local r = rects[chosen]
     if r then
-        bb:invertRect(r.x + self.line, y + self.line, r.w - self.line - (chosen == #icons and self.line or 0), h - 2 * self.line)
+        local row = math.floor((chosen - 1) / cols)
+        local last_col = (chosen - 1) % cols == rowCount(row) - 1
+        local last_row = row == nrows - 1
+        bb:invertRect(r.x + self.line, r.y + self.line, r.w - self.line - (last_col and self.line or 0),
+            r.h - self.line - (last_row and self.line or 0))
     end
     return rects
 end
 
--- A small raised square with a minus or plus, the height of a bar.
+-- A small flat square with a minus or plus, the height of a bar (an icon button).
 function Kit:stepButton(bb, x, y, sign)
     local s = self:px(Kit.STEP)
-    local r = self:raised(bb, x, y, s, s)
+    self:box(bb, x, y, s, s)
+    local r = { x = x, y = y, w = s, h = s }
     local arm, half = self:px(12), math.floor(self.line / 2)
     bb:paintRect(x + math.floor((s - arm) / 2), y + math.floor(s / 2) - half, arm, self.line, BLACK)
     if sign > 0 then bb:paintRect(x + math.floor(s / 2) - half, y + math.floor((s - arm) / 2), self.line, arm, BLACK) end

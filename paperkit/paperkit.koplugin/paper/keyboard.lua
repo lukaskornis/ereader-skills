@@ -170,7 +170,7 @@ function Keyboard:swipeLines(ges)
     return true
 end
 
--- The choices foldout over the keys, so the text stays in view: a label and a row of buttons per choice, the
+-- The choices foldout over the keys, so the text stays in view: a label and a switch per choice, the
 -- picked one inverted. It stays open while picking; a tap outside closes it.
 function Keyboard:paintChoices(bb, keys_top)
     local k = self.kit
@@ -188,11 +188,14 @@ function Keyboard:paintChoices(bb, keys_top)
     for i, c in ipairs(self.choices) do
         local ry = y + G + (i - 1) * row
         k:text(bb, c.label, "subtitle", x + G, ry + math.floor(bh / 2 + k:px(Kit.SIZES.subtitle * 0.35)))
-        local n = #c.options
-        local bw = math.floor((x + w - G - x0 - (n - 1) * G) / n)
+        -- The options exclude each other, so each choice is one kit switch.
+        local items, chosen = {}, nil
         for j, o in ipairs(c.options) do
-            local r = k:button(bb, x0 + (j - 1) * (bw + G), ry, bw, bh, o.text, nil, self.picked[c.key] == o.id)
-            self:target(r, function() self.picked[c.key] = o.id end)
+            items[j] = { label = o.text }
+            if self.picked[c.key] == o.id then chosen = j end
+        end
+        for j, r in ipairs(k:switch(bb, x0, ry, x + w - G - x0, bh, items, chosen)) do
+            self:target(r, function() self.picked[c.key] = c.options[j].id end)
         end
     end
     -- The picks line stays live above the panel; a tap on it closes, like the bar's icon.

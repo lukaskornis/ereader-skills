@@ -845,7 +845,7 @@ function ClaudeChat:open()
     UIManager:show(window, "ui")
 end
 
--- Hold on a chat in the chats window, Delete in its action menu (asked there first): removes the file and its sidecar.
+-- Hold on a chat in the chats window, then trash and Delete inline in its row: removes the file and its sidecar.
 function ClaudeChat:deleteChat(chat)
     require("apps/filemanager/filemanager"):deleteFile(chat.path, true)
     if self.chats_window then self.chats_window:reload() end

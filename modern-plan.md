@@ -16,7 +16,7 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 - `paper/kit.lua`: glow's kit moved here (git mv), default icon dir = `paper/icons`.
 - `paper/page.lua`: base full-screen widget every app screen extends: Kit.Input mixed in, paints white +
   top bar + `self:paintBody(bb, top)`; `self:target(r, tap, hold)`; live top bar: clock repaints at each minute
-  boundary (one scheduled task, not polling), Wi-Fi icon tap toggles Wi-Fi (NetworkMgr) and repaints on
+  boundary (one scheduled task, not polling), Wi-Fi icon tap opens its card (slice 11) and repaints on
   NetworkConnected/NetworkDisconnected events, battery on charge events, back chevron = `self:onBack()`
   (default close). Optional top-bar action icons (Shelf needs view/history buttons) returning rects.
 - `paper/icons/`: union of glow and shelf icons, unprefixed Tabler names.
@@ -57,6 +57,14 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    inside Shelf (`Library.search`), FileSearcher dropped. Keyboard restyled flat: one grid of cells split by thin
    lines, no raised keys (Lukas, 2026-11-23); crossword's letter keys follow. Long press on a letter types its corner alternate (digits on Q..P, common
    symbols below), so the letters layer dropped its numbers line.
+11. DONE: Button tiers and indicator cards. Kit: `accent` (flat frame sized to content, centred), flat `iconButton`
+   squares and `stepButton`, `dotted` disabled frames (`button`/`accent`/`iconButton` take disabled), `switch` takes word
+   labels and wraps into rows in one frame. Page: clock, Wi-Fi and battery open paper cards from every page (Shelf: its
+   popups got a clock card and battery state); `paintActions` removed. Claude chats: inline pencil/trash on hold,
+   trash confirms in the row. Exclusive choices became switches: Claude settings and compose (model, effort, reply),
+   Typewriter tools, Books sort and language. Demoted to accent: Glow Colours/Reset, Books topics, recent searches and
+   Details, Menu on game end cards, sleep screen Choose/Reset, −/+ steppers; Books pager chevrons are icon buttons.
+   Not touched: sudoku, crossword (other agent); the keyboard field's bare x (keyboard.lua, other agent).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes

@@ -412,7 +412,7 @@ function WordsPage:paintWin(bb)
     local bw = math.floor((pw - 3 * G) / 2)
     local r1 = k:button(bb, px + G, y, bw, bh, _("Play again"))
     self:target(r1, function() self:newGame(g.size) end)
-    local r2 = k:button(bb, px + 2 * G + bw, y, bw, bh, _("Menu"))
+    local r2 = k:accent(bb, px + 2 * G + bw, y, bw, bh, _("Menu"))
     self:target(r2, function() self:goHome() end)
 end
 

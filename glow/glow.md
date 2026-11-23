@@ -21,7 +21,7 @@ Install: copy `glow.koplugin` to `plugins/`, and add `glow = true` to EAGER in `
 
 ## Panel (2026-11-23)
 - Opened from the Shelf's Apps tile (bulb) or Settings > Device > Glow > Open Glow. Design: `mock-panel.svg` (round 2), built with the paper kit.
-- Main page: room meter (where the reading sits between the scene anchors), scene tiles (tap: this room is it, teaches the anchor and fades to its light; hold: store the current light in that scene), brightness (KOReader's 0..100) and colour steppers: tap the bar to jump; − + step 1, and from the third quick press in a row 5, Follow the room and Redder when dim switches, Colours.
+- Main page: room meter (where the reading sits between the scene anchors), scene tiles (tap: this room is it, teaches the anchor and fades to its light; hold: store the current light in that scene), brightness (KOReader's 0..100) and colour steppers: tap the bar to jump; − + step 1, and from the third quick press in a row 5, Follow the room and Redder when dim switches, Colours (a flat accent button; − and + are flat squares).
 - Colours page: a tab per stop (the light previews that stop at the current brightness, at least 20), segmented stop picker; R G W in the strings' native 0..255, same stepping, Reset to the default ramp. Leaving restores the light.
 - Panel changes go through powerd like KOReader's light dialog, so they are learned the same way.
 

@@ -33,7 +33,7 @@ function Filter:init()
     end
 end
 
--- A section: an icon and heading on one baseline, then the options as wrapping buttons.
+-- A section: an icon and heading on one baseline, then the options as one switch.
 function Filter:section(bb, y, icon, heading, options, chosen, pick)
     local k = self.kit
     local G, bh, s = k:px(Kit.G), k:px(Kit.BUTTON), k:px(20)
@@ -41,16 +41,18 @@ function Filter:section(bb, y, icon, heading, options, chosen, pick)
     k:icon(bb, icon, G, base - s + k:px(3), s)
     k:text(bb, heading, "subtitle", G + s + k:px(6), base)
     y = base + G
-    local x = G
-    for _, option in ipairs(options) do
-        local w = k:textWidth(option.label, "subtitle") + 2 * G
-        if x > G and x + w > self.dimen.w - G then
-            x, y = G, y + bh + k:px(Kit.SHADOW) + G
-        end
-        local r = k:button(bb, x, y, w, bh, option.label, nil, option.key == chosen)
-        self:target(r, function() pick(option.key) end)
-        x = x + w + G
+    -- The options exclude each other: one kit switch, wrapped into rows of up to three.
+    local items, chosen_i = {}, nil
+    for i, option in ipairs(options) do
+        items[i] = { label = option.label }
+        if option.key == chosen then chosen_i = i end
     end
+    local cols = math.min(#items, #items > 4 and 3 or 4)
+    local rects = k:switch(bb, G, y, self.dimen.w - 2 * G, bh, items, chosen_i, cols)
+    for i, r in ipairs(rects) do
+        self:target(r, function() pick(options[i].key) end)
+    end
+    y = y + (math.ceil(#items / cols) - 1) * bh
     return y + bh + k:px(Kit.SHADOW) + 2 * G
 end
 

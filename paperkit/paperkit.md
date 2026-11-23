@@ -5,13 +5,24 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Parts
 - `paper/kit.lua`: `Kit.new(icon_dir)` — units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), the four
-  text sizes (a number in place of a role is a pixel size, for content scaled by its own layout such as board letters), icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (on = inverted), switch (bottom nav: icon segments in one
-  raised frame, the chosen one inverted), app tile (icon over a label), patterns, ticked bar, stepper button, toggle, segments, the top bar, and
+  text sizes (a number in place of a role is a pixel size, for content scaled by its own layout such as board letters), icons (`iconFile(name)` for KOReader widgets), box, patterns, ticked bar, stepper button (a small flat square), toggle, segments, app tile (icon over a label), the top bar, and
   `Kit.Input` (taps and holds get x and y, steps, drags; repaints refresh only changed pixels, A2 for black and white).
+- Button tiers (`ui-style.md`), one raised action per screen:
+  - primary `button(bb, x, y, w, h, label, sub, on, disabled)`: raised (solid shadow exactly as wide); label centred or
+    over a small second line; on = inverted; disabled = dotted frame, no shadow (keeps the shadow's room).
+  - accent `accent(bb, x, y, w, h, label, { icon, on, disabled })`: flat frame, no shadow, sized to the label (and
+    icon) with G each side, at least the touch size (`square`: side h, for − and +), centred in the space given; returns the frame (the hit rect).
+  - icon `iconButton(bb, x, y, w, h, icon, on, disabled)`: a small flat square, side the space's shorter edge,
+    centred in it (24-unit icon from 40 units up, else 20).
+  - `dotted(bb, x, y, w, h)`: the disabled frame. `raised` and `box` stay for panels and tiles.
+  - `switch(bb, x, y, w, h, items, chosen, cols)`: every choice whose states exclude each other (bottom nav, model,
+    effort, sort, layout…): one raised frame split into segments, the chosen one inverted. Items are icon names or
+    `{ label = text }`; `cols` wraps many options into rows of height h inside the one frame (Books' languages).
+  - A bare icon is not a button: give it a frame (accent with an icon, or an icon button) or leave it inert.
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
   `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap.
-  `paintActions(bb, y, title, { {label, fn} }, on_outside)` paints an action menu (a hold's more options, or a confirm in the same panel): a raised panel G in from the sides with a title line and one row of text buttons; paint it last, a tap outside calls `on_outside`; `actionsHeight()` to place it above a row (Claude chat's chats list). Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
+  Row actions go inline in the row (Claude chat's chats: a hold shows pencil and trash icon buttons at the row's right; trash becomes Delete + x), never a popup. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
 - `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, layer, allow_empty, multiline, choices,
@@ -50,8 +61,14 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 Back chevron (`{ back = false }` drops it on a home screen), optional icon (`{ icon = name }`) and title; action icons; clock, Wi-Fi, battery icon and
 number. `topBar` returns the back, Wi-Fi, battery, menu and action rects; `opts.menu` puts a foldout icon (settings) at the very right; a long title is cut with an ellipsis before the right-hand items. Text helpers: `fit` (ellipsis cut), `wrap` (lines, last one cut), `lineHeight`; `image` paints a picture file fitted in a box (cached; `freeImages` on close). No polling: the clock repaints at
 each minute boundary (one scheduled task, dropped on suspend, rescheduled on resume); Wi-Fi and battery repaint on
-`NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A tap on Wi-Fi toggles it (readers with a
-Wi-Fi toggle only; the emulator has none). A repaint only happens while the page is on top.
+`NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A repaint only happens while the page is on top.
+Indicator cards: a tap on the clock, Wi-Fi or battery (`topBar` returns `clock`, `wifi`, `battery` rects) drops a
+raised paper card from under the bar at the right: clock = time, date, uptime (from `/proc/uptime`, hidden where
+missing); Wi-Fi = Wi-Fi with an I/O slide toggle (readers with a Wi-Fi toggle only; the emulator has none) and the
+network name, "Not connected" or "Off"; battery = charge %, Charging / Full / On battery, and a ticked bar. Another
+indicator tap switches cards, the same one or any tap outside closes it; while open the body takes no input. Kit.Input's
+pixel diff refreshes only the card's rect (A2 for its black and white). `Page.card` holds the open one. Shelf paints
+its own bar, so it keeps its own popups (clock: date and uptime; battery adds % and state).
 
 ## Using it from an app
 While a plugin loads, KOReader's `package.path` holds only that plugin, so the app adds the kit at the top of

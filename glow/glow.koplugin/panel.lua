@@ -130,10 +130,7 @@ function Panel:paintMain(bb)
     self:target(k:toggle(bb, k:px(W - G - 52), k:px(y), s.redder), function() api.setRedder(not s.redder) end)
     -- Colours page.
     y = y + 26 + 2 * G
-    local r = k:raised(bb, k:px(G), k:px(y), k:px(W - 2 * G), k:px(40))
-    k:icon(bb, "adjustments", k:px(G + 12), k:px(y + 10), k:px(20))
-    k:text(bb, "Colours", "normal", k:px(G + 44), k:px(y + 26))
-    k:icon(bb, "chevron-right", k:px(W - G - 32), k:px(y + 10), k:px(20))
+    local r = k:accent(bb, k:px(G), k:px(y), k:px(W - 2 * G), k:px(40), "Colours", { icon = "adjustments" })
     self:target(r, function()
         self.stop = api.nearestStop(s.w / 100)
         api.previewStop(self.stop)
@@ -160,9 +157,7 @@ function Panel:paintColours(bb)
         self:stepRow(bb, key, G + 24, y, v, 255, function(nv) api.setStop(self.stop, key, nv / 255) end)
         y = y + STEP + 4 + 2 * G
     end
-    local r = k:raised(bb, k:px(G), k:px(y), k:px(140), k:px(40))
-    k:icon(bb, "restore", k:px(G + 12), k:px(y + 10), k:px(20))
-    k:text(bb, "Reset", "normal", k:px(G + 44), k:px(y + 26))
+    local r = k:accent(bb, k:px(G), k:px(y), k:px(W - 2 * G), k:px(40), "Reset", { icon = "restore" })
     self:target(r, function() api.resetStops(); api.previewStop(self.stop) end)
 end
 

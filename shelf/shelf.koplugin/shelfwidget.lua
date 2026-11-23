@@ -268,6 +268,7 @@ function ShelfWidget:buildHeader()
         local bar = k:topBar(bb, title, icons, { back = not home, menu = "settings" })
         local list = {
             { r = bar.wifi, tap = function() self:togglePopup("wifi") end },
+            { r = bar.clock, tap = function() self:togglePopup("clock") end },
             { r = bar.battery, tap = function() self:togglePopup("battery") end },
             { r = bar.menu, tap = function() self:showSettings() end },
         }
@@ -402,15 +403,35 @@ function ShelfWidget:buildWifiPopup(rows)
 end
 
 function ShelfWidget:buildBatteryPopup(rows)
+    local pd = Device:getPowerDevice()
+    local capacity = pd:getCapacity()
+    local state = pd:isCharging() and "Charging" or (capacity >= 100 and "Full" or "On battery")
+    table.insert(rows, self:popupRow(capacity .. "% · " .. state))
+    table.insert(rows, self:popupLine())
     table.insert(rows, self:popupRow("Power save", self:switch(Power.saving()),
         function() Power.setSaving(not Power.saving()) end))
     table.insert(rows, self:popupLine())
     table.insert(rows, self:popupRow(Device:hasFrontlight() and "Wi-Fi and light off, slower CPU" or "Wi-Fi off, slower CPU", nil, nil, GREY))
 end
 
+-- The clock's card: date, then how long since the reader booted.
+function ShelfWidget:buildClockPopup(rows)
+    table.insert(rows, self:popupRow((os.date("%A %d %B"):gsub(" 0", " "))))
+    local f = io.open("/proc/uptime", "r")
+    local up = f and f:read("*number")
+    if f then f:close() end
+    if up then
+        table.insert(rows, self:popupLine())
+        local d, h, m = math.floor(up / 86400), math.floor(up % 86400 / 3600), math.floor(up % 3600 / 60)
+        table.insert(rows, self:popupRow(d > 0 and string.format("Up %d d %d h", d, h) or string.format("Up %d h %d min", h, m), nil, nil, GREY))
+    end
+end
+
 function ShelfWidget:buildPopup()
     local rows = VerticalGroup:new{ align = "left" }
-    if self.popup == "light" then
+    if self.popup == "clock" then
+        self:buildClockPopup(rows)
+    elseif self.popup == "light" then
         self:buildLightPopup(rows)
     elseif self.popup == "wifi" then
         self:buildWifiPopup(rows)

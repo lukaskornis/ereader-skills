@@ -80,8 +80,8 @@ function Settings:stepper(bb, y, s, cfg)
     local function set(v)
         self:change(s.key, math.max(s.min, math.min(s.max, math.floor(v / s.step + 0.5) * s.step)))
     end
-    self:target(k:button(bb, x0, y, bh, bh, "−"), function() set(value - s.step) end)
-    self:target(k:button(bb, right - bh, y, bh, bh, "+"), function() set(value + s.step) end)
+    self:target(k:accent(bb, x0, y, bh, bh, "−", { square = true }), function() set(value - s.step) end)
+    self:target(k:accent(bb, right - bh, y, bh, bh, "+", { square = true }), function() set(value + s.step) end)
     k:text(bb, string.format(s.format, value), "subtitle", math.floor((x0 + bh + right - bh) / 2), self:rowBase(y), "middle")
     return self:next(y)
 end
@@ -99,10 +99,13 @@ function Settings:choices(bb, y, text, options, chosen, key)
     local k = self.kit
     local G, bh = k:px(Kit.G), k:px(Kit.BUTTON)
     local x0 = self:label(bb, y, text)
-    local w = math.floor((self.dimen.w - G - x0 - (#options - 1) * G) / #options)
-    for i, o in ipairs(options) do
-        local r = k:button(bb, x0 + (i - 1) * (w + G), y, w, bh, o.text, nil, o.id == chosen)
-        self:target(r, function() self:change(key, o.id) end)
+    local items = {}
+    for i, o in ipairs(options) do items[i] = { label = o.text } end
+    local chosen_i
+    for i, o in ipairs(options) do if o.id == chosen then chosen_i = i end end
+    local rects = k:switch(bb, x0, y, self.dimen.w - G - x0, bh, items, chosen_i)
+    for i, r in ipairs(rects) do
+        self:target(r, function() self:change(key, options[i].id) end)
     end
     return self:next(y)
 end
@@ -133,7 +136,9 @@ function Settings:paintDefaults(bb, y, cfg)
     y = self:choices(bb, y, "Effort", self.efforts, cfg.effort or self.default_effort, "effort")
     local bh2 = k:px(Kit.BUTTON)
     local x0 = self:label(bb, y, "Mac relay")
-    local r = k:button(bb, x0, y, W - G - x0, bh2, k:fit(cfg.host or "not paired", "subtitle", W - G - x0 - 2 * G))
+    local r = { x = x0, y = y, w = W - G - x0, h = bh2 }
+    k:box(bb, r.x, r.y, r.w, r.h)
+    k:text(bb, k:fit(cfg.host or "not paired", "normal", r.w - 2 * G), "normal", x0 + G, self:rowBase(y))
     self:target(r, function() self.on_relay(function() self:refresh() end) end)
 end
 
