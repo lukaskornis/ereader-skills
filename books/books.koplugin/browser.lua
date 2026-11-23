@@ -7,8 +7,8 @@ Books: the browser, one paper Page with two modes:
 Fetching and caching live in feed.lua (mixed in), net.lua and store.lua; layout rules in logic.lua.
 --]]--
 
-local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
+local Keyboard = require("paper.keyboard")
 local Kit = require("paper.kit")
 local Page = require("paper.page")
 
@@ -414,23 +414,14 @@ function Browser:applyFilter(sort, lang)
 end
 
 function Browser:askSearch()
-    local input
-    local function go()
-        local term = Logic.squash(input:getInputText())
-        if term == "" then return end
-        UIManager:close(input)
-        self:openQuery({ search = term })
-    end
-    input = InputDialog:new{
+    Keyboard.ask{
         title = "Search books",
-        input_hint = "Title or author",
-        buttons = { {
-            { text = "Cancel", id = "close", callback = function() UIManager:close(input) end },
-            { text = "Search", is_enter_default = true, callback = go },
-        } },
+        hint = "Title or author",
+        onSubmit = function(text)
+            local term = Logic.squash(text)
+            if term ~= "" then self:openQuery({ search = term }) end
+        end,
     }
-    UIManager:show(input)
-    input:onShowKeyboard()
 end
 
 function Browser:openDetail(book)

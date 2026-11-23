@@ -26,7 +26,6 @@ local ImageWidget = require("ui/widget/imagewidget")
 local QRWidget = require("ui/widget/qrwidget")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local InputDialog = require("ui/widget/inputdialog")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local NetworkMgr = require("ui/network/manager")
@@ -44,6 +43,7 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 local Bookdrop = require("bookdrop")
 local Clock = require("paper.clock")
+local Keyboard = require("paper.keyboard")
 local Kit = require("paper.kit")
 local Library = require("library")
 local Power = require("power")
@@ -1059,30 +1059,21 @@ function ShelfWidget:showBookMenu(book)
 end
 
 -- The other reader shows the code in its own Send screen; any Wi-Fi works, bookdrop.cc relays.
-function ShelfWidget:askSendTo(book)
-    local input
-    input = InputDialog:new{
-        title = "Code on the other reader",
-        input_hint = "ABCD",
-        buttons = { {
-            { text = "Cancel", id = "close", callback = function() UIManager:close(input) end },
-            {
-                text = "Send",
-                is_enter_default = true,
-                callback = function()
-                    local key = input:getInputText():gsub("%s", ""):upper()
-                    if not key:match("^%w%w%w%w$") then
-                        UIManager:show(InfoMessage:new{ text = "The code has 4 letters.", timeout = 2 })
-                        return
-                    end
-                    UIManager:close(input)
-                    NetworkMgr:runWhenConnected(function() self:sendTo(book, key) end)
-                end,
-            },
-        } },
+function ShelfWidget:askSendTo(book, text)
+    Keyboard.ask{
+        title = "Send code",
+        hint = "4 letters from the other reader",
+        text = text,
+        enter = "check",
+        onSubmit = function(typed)
+            local key = typed:gsub("%s", ""):upper()
+            if not key:match("^%w%w%w%w$") then
+                UIManager:show(InfoMessage:new{ text = "The code has 4 letters.", timeout = 2 })
+                return self:askSendTo(book, typed)
+            end
+            NetworkMgr:runWhenConnected(function() self:sendTo(book, key) end)
+        end,
     }
-    UIManager:show(input)
-    input:onShowKeyboard()
 end
 
 -- The upload runs in a subprocess; a message shows its progress and stays until the result.
@@ -1250,8 +1241,21 @@ function ShelfWidget:folderUp()
     self:refresh()
 end
 
+-- Our keyboard, then KOReader's file search over the whole library (titles and authors too where cover browser has them).
 function ShelfWidget:showSearch()
-    self.ui.filesearcher:onShowFileSearch()
+    local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
+    local searcher = self.ui.filesearcher
+    Keyboard.ask{
+        title = "Search books",
+        hint = "Title or author",
+        text = FileSearcher.search_string,
+        onSubmit = function(text)
+            FileSearcher.search_string = text
+            FileSearcher.search_path = self.root
+            searcher.include_metadata = self.ui.coverbrowser ~= nil
+            require("ui/trapper"):wrap(function() searcher:doSearch() end)
+        end,
+    }
 end
 
 function ShelfWidget:showHistory()

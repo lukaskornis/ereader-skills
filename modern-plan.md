@@ -20,7 +20,7 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
   NetworkConnected/NetworkDisconnected events, battery on charge events, back chevron = `self:onBack()`
   (default close). Optional top-bar action icons (Shelf needs view/history buttons) returning rects.
 - `paper/icons/`: union of glow and shelf icons, unprefixed Tabler names.
-- Later: `paper/keyboard.lua` (own keyboard: numbers line, QWERTY, big keys) for Books search, Typewriter, Crossword.
+- `paper/keyboard.lua` (slice 7): own keyboard (numbers line, QWERTY, big keys); Typewriter and Crossword next.
 - Consumers bootstrap: pluginloader sets package.path only to the loading plugin during its load (restored after;
   then appends every loaded plugin's path, pluginloader.lua:283), so at the top of a consumer's main.lua:
   `local PLUGINS = debug.getinfo(1, "S").source:match("^@(.*/)[^/]+/[^/]+$")`
@@ -41,7 +41,10 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 5. DONE: Books on paperkit (browser, filter and detail are Pages; own kit.lua and icons retired; search still
    KOReader's InputDialog until the shared keyboard).
 6. DONE: Typewriter (tools and notes pages), Claude chat (chats list, two-place settings page) and Sleep quote settings on paperkit. Chat view and the typewriter writing surface stay their own canvases; text input dialogs stay stock until slice 7. Kit got Page `menu`/`onMenu` and plus and pencil icons.
-7. Shared keyboard component.
+7. DONE: Shared keyboard (`paper/keyboard.lua` + pure `paper/keys.lua`, `Keyboard.ask{}`): Books search, Shelf
+   search (then KOReader's FileSearcher) and Shelf's Send code use it. Still InputDialog: Typewriter Save as,
+   Claude chat opening prompt (multi-line), relay address, rename chat, compose (multi-line, model/effort rows),
+   and the Shelf search's results list is KOReader's stock Menu. Multi-line input needs a field that wraps.
 8. Sudoku app (research best apps first with a sonnet subagent; logic.lua + golden tape; Shelf tile).
 9. Crossword app (same; needs keyboard; word list/clue source offline).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).

@@ -13,6 +13,17 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
+- `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, allow_empty, onSubmit(text), onCancel() }`, a
+  Page for one line of input (KOReader's InputDialog replaced). Field under the bar (cursor; tap moves it to the
+  nearest gap, hold clears; x icon clears), keys at the bottom filling up to 60 units a row: numbers line, QWERTY
+  with shift and backspace, `?123`/`ABC` layer key, space, enter (icon `enter`, default search). Holds: a letter types
+  a capital, backspace deletes a word, shift locks (lines icon). Back cancels. It closes before calling
+  `onSubmit`, so the callback can show the next screen or reopen it (Shelf's send code does on a wrong code).
+  Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the
+  diff sends only the changed pixels: a letter is one small UI refresh of the field; shift or a layer change
+  refreshes each changed key label separately, nothing else.
+- `paper/keys.lua`: the keyboard's layouts and editing state (UTF-8 characters, cursor, layer, shift), no KOReader
+  requires; `luajit paperkit/keys_logic_test.lua`.
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing
   with bookdrop.cc's `Date`, which Shelf runs once Wi-Fi is up). The top bar hides the clock while it can't be.
 - `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.
