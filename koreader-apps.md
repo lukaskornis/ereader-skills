@@ -31,7 +31,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Paper cuts: no rounded corners. One stroke width for icons and one border width everywhere.
 - A2 black and white by default; menus react at once, with the least possible redraw.
 - Buttons look raised: a solid bottom shadow. Sliders: small dotted ticks every 10 or 20 %, or a solid tick per step when there are few states.
-- No wasted space, nothing overlapping. Icons, with a word when needed, over text. Show only what matters now. Elements keep their place, so redraws stay small.
+- No wasted space, nothing overlapping. Elements aligned to each other, one padding and margin scale, text baselines aligned with the elements beside them. Icons, with a word when needed, over text. Show only what matters now. Elements keep their place, so redraws stay small.
 - Fonts: serif, four sizes only (title, subtitle, normal, small), the same in every app. Themed apps may use a fitting font, same sizes.
 - Non-fullscreen apps share one top bar: back arrow, app name, time, indicator icons. Long press on an item: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotates where they fit.
 - Themed apps are built from their own elements (Minesweeper: the game's mine is its icon and title, buttons look like cells). Games show a stat that builds investment, as icons (fields finished, mines defused, cells opened).
