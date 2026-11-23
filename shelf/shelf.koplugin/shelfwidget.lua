@@ -254,10 +254,11 @@ function ShelfWidget:buildHeader()
     end
     local title = self.show_send and "Send" or self.show_apps and "Apps" or "Library"
     return self:kitArea(self.width, k:px(Kit.TOPBAR), function(bb)
-        local bar = k:topBar(bb, title, icons, { back = not home })
+        local bar = k:topBar(bb, title, icons, { back = not home, menu = "settings" })
         local list = {
             { r = bar.wifi, tap = function() self:togglePopup("wifi") end },
             { r = bar.battery, tap = function() self:togglePopup("battery") end },
+            { r = bar.menu, tap = function() self:showSettings() end },
         }
         if bar.back then
             list[#list + 1] = { r = bar.back, tap = function()
@@ -694,7 +695,7 @@ function ShelfWidget:setPaging(per_page)
     self.page = math.min(math.max(1, self.page), self.page_count)
 end
 
--- Bottom nav: raised icon buttons, the current place inverted.
+-- Bottom nav: one switch across the places, the current one inverted. Settings is a foldout, so it sits in the top bar.
 function ShelfWidget:footerHeight()
     return self.kit:px(Kit.BUTTON + Kit.SHADOW + Kit.G)
 end
@@ -702,20 +703,17 @@ end
 function ShelfWidget:buildFooter()
     local k = self.kit
     local G = k:px(Kit.G)
-    local items = {
-        { "search", false, function() self:showSearch() end },
-        { "folder", false, function() self:showFolders() end },
-        { "books", not self.show_apps, function() self:showLibrary() end },
-        { "apps", self.show_apps, function() self:showApps() end },
-        { "settings", false, function() self:showSettings() end },
+    local icons = { "search", "folder", "books", "apps" }
+    local taps = {
+        function() self:showSearch() end,
+        function() self:showFolders() end,
+        function() self:showLibrary() end,
+        function() self:showApps() end,
     }
     return self:kitArea(self.width, self:footerHeight(), function(bb, _, y)
+        local rects = k:switch(bb, G, y, self.width - 2 * G, k:px(Kit.BUTTON), icons, self.show_apps and 4 or 3)
         local list = {}
-        for i, it in ipairs(items) do
-            local x = G + math.floor((self.width - G) * (i - 1) / #items)
-            local w = G + math.floor((self.width - G) * i / #items) - G - x
-            list[i] = { r = k:iconButton(bb, x, y, w, k:px(Kit.BUTTON), it[1], it[2]), tap = it[3] }
-        end
+        for i, r in ipairs(rects) do list[i] = { r = r, tap = taps[i] } end
         return list
     end)
 end
@@ -1071,12 +1069,20 @@ end
 function ShelfWidget:onSwipe(_, ges)
     if self.popup then return true end
     if self:edgeSwipe(ges) then return true end
-    if self.show_apps then return true end
+    if self.show_send then return true end
     local dir = ges.direction
+    -- Left and right page through the library; past its last page the next place in the nav (Apps), and back.
+    if self.show_apps then
+        if dir == "east" then self:showLibrary() end
+        return true
+    end
     if dir == "west" and self.page < self.page_count then
         self.page = self.page + 1
     elseif dir == "east" and self.page > 1 then
         self.page = self.page - 1
+    elseif dir == "west" then
+        self:showApps()
+        return true
     else
         return true
     end
