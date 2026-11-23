@@ -164,7 +164,7 @@ end
 
 -- The shared top bar: back chevron and title, then the screen's action icons, time, Wi-Fi and battery level.
 -- actions: list of icon names, drawn right to left before the clock. opts.back = false drops the chevron (a home
--- screen). The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
+-- screen); opts.icon puts an icon before the title (a themed app's own mark). The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
 -- { back, wifi, battery, actions = { [i] = rect } }; each covers at least the touch size.
 function Kit:topBar(bb, title, actions, opts)
     local G, ic = self:px(Kit.G), self:px(20)
@@ -177,7 +177,12 @@ function Kit:topBar(bb, title, actions, opts)
     local back = not (opts and opts.back == false)
     local title_x = back and G + ic + self:px(8) or G
     if back then self:icon(bb, "chevron-left", G, iy, ic) end
-    self:text(bb, title, "title", title_x, base)
+    local title_w = 0
+    if opts and opts.icon then
+        self:icon(bb, opts.icon, title_x, iy, ic)
+        title_w = ic + self:px(4)
+    end
+    title_w = title_w + self:text(bb, title, "title", title_x + title_w, base)
     local pd = Device:getPowerDevice()
     local capacity = pd:getCapacity()
     local x = self.w - G - self:text(bb, tostring(capacity), "normal", self.w - G, base, "end")
@@ -197,7 +202,7 @@ function Kit:topBar(bb, title, actions, opts)
         rects.actions[i] = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }
     end
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
-    rects.back = back and { x = 0, y = 0, w = title_x + self:textWidth(title, "title"), h = h } or nil
+    rects.back = back and { x = 0, y = 0, w = title_x + title_w, h = h } or nil
     return rects
 end
 
@@ -222,6 +227,22 @@ function Kit:tile(bb, x, y, w, h, icon, label)
     local mid = x + math.floor(w / 2)
     self:icon(bb, icon, mid - math.floor(s / 2), y + self:px(Kit.G), s)
     self:text(bb, label, "subtitle", mid, y + h - self:px(Kit.G), "middle")
+    return r
+end
+
+-- A raised text button: label (subtitle) centred, or over a small second line; on = chosen (inverted).
+function Kit:button(bb, x, y, w, h, label, sub, on)
+    local r = self:raised(bb, x, y, w, h)
+    local mid = x + math.floor(w / 2)
+    if sub then
+        local gap = self:px(4)
+        local top = y + math.floor((h - self:px(Kit.SIZES.subtitle) - gap - self:px(Kit.SIZES.small)) / 2)
+        self:text(bb, label, "subtitle", mid, top + self:px(Kit.SIZES.subtitle * 0.8), "middle")
+        self:text(bb, sub, "small", mid, top + self:px(Kit.SIZES.subtitle) + gap + self:px(Kit.SIZES.small * 0.8), "middle")
+    else
+        self:text(bb, label, "subtitle", mid, y + math.floor(h / 2 + self:px(Kit.SIZES.subtitle * 0.35)), "middle")
+    end
+    if on then invertInside(self, bb, x, y, w, h) end
     return r
 end
 
@@ -686,7 +707,7 @@ function Kit.Input:onTap(_, ges)
         self:inputStep(h.id, self.tap_n >= 6 and 10 or (self.tap_n >= 3 and 5 or 1))
         return true
     end
-    h.tap(x)
+    h.tap(x, y)
     self:inputRefresh()
     return true
 end
@@ -696,7 +717,7 @@ function Kit.Input:onHold(_, ges)
     local h = self:inputFind(x, y, "step") or self:inputFind(x, y, "hold")
     if not h then return true end
     if not h.step then
-        h.hold(x)
+        h.hold(x, y)
         self:inputRefresh()
         return true
     end

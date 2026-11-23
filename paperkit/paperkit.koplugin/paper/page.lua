@@ -1,7 +1,7 @@
 -- Page: the full-screen base every paper screen extends. Paints white, the live top bar, then paintBody.
 -- The bar stays true without polling: the clock repaints at each minute boundary (one scheduled task),
 -- Wi-Fi and battery repaint on KOReader's network and charging events, and a tap on Wi-Fi toggles it.
--- A subclass sets title (and actions, icon names for the bar), overrides paintBody(bb, top) and adds its
+-- A subclass sets title (icon, a mark before it; actions, icon names for the bar), overrides paintBody(bb, top) and adds its
 -- tap targets there with target(); onBack closes by default, onAction(i) gets the bar's action taps.
 local Device = require("device")
 local Geom = require("ui/geometry")
@@ -14,6 +14,7 @@ local Screen = Device.screen
 local Page = InputContainer:extend{
     covers_fullscreen = true,
     title = "",
+    icon = nil,
     actions = nil,
     kit = nil,
 }
@@ -36,7 +37,8 @@ function Page:paintTo(bb, x, y)
     self.hits = {}
     local k = self.kit
     bb:paintRect(0, 0, self.dimen.w, self.dimen.h, k.WHITE)
-    local bar = k:topBar(bb, self.title, self.actions)
+    local bar = k:topBar(bb, self.title, self.actions, { icon = self.icon })
+    self.bar = bar
     self:target(bar.back, function() self:onBack() end)
     self:target(bar.wifi, function() self:toggleWifi() end)
     for i, r in ipairs(bar.actions) do self:target(r, function() self:onAction(i) end) end

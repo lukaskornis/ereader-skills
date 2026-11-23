@@ -5,10 +5,10 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Parts
 - `paper/kit.lua`: `Kit.new(icon_dir)` — units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), the four
-  text sizes, icons (`iconFile(name)` for KOReader widgets), box, raised button, icon button (bottom nav; on =
+  text sizes, icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (bottom nav; on =
   inverted), app tile (icon over a label), patterns, ticked bar, stepper button, toggle, segments, the top bar, and
-  `Kit.Input` (taps, holds, steps, drags; repaints refresh only changed pixels, A2 for black and white).
-- `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (and `actions`, icon names for the bar),
+  `Kit.Input` (taps and holds get x and y, steps, drags; repaints refresh only changed pixels, A2 for black and white).
+- `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
   `onAction(i)` gets the bar's action taps. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing
@@ -16,7 +16,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 - `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.
 
 ## Live top bar
-Back chevron (`{ back = false }` drops it on a home screen) and title; action icons; clock, Wi-Fi, battery icon and
+Back chevron (`{ back = false }` drops it on a home screen), optional icon (`{ icon = name }`) and title; action icons; clock, Wi-Fi, battery icon and
 number. `topBar` returns the back, Wi-Fi, battery and action rects. No polling: the clock repaints at
 each minute boundary (one scheduled task, dropped on suspend, rescheduled on resume); Wi-Fi and battery repaint on
 `NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A tap on Wi-Fi toggles it (readers with a

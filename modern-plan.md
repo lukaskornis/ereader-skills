@@ -35,7 +35,7 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 1. paperkit library + Glow migrated onto it (glow tests: `luajit glow/logic_test.lua`, `./emu test glow`).
 2. Shelf: shared top bar (title, clock, Wi-Fi, battery icon + plain number, its view icons as actions), shared
    icons, Glow-style tiles/bottom nav (raised paper buttons, no rounded corners). Shelf is 1456-line shelfwidget.
-3. Minesweeper on paperkit (themed: mine icon/title; buttons like cells; stat icons). Emu screenshot showed its
+3. DONE: Minesweeper on paperkit (themed: mine icon/title; buttons like cells; stat icons). Emu screenshot showed its
    home screen broken at 300 dpi (labels overlapping) — fix by kit units.
 4. Word search on paperkit (same overlap breakage in emu).
 5. Books on paperkit (has its own kit.lua — retire it). `emu open books` errors: main.lua:41 self nil (open is a
