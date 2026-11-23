@@ -37,6 +37,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `paperkit_mock.py` | Mock generator with the paper kit's components and numbers; mocks are a few calls, rendered to SVG and a small PNG |
 | `probes/*.lua` | One-line state checks for `ink probe` (light, sensor, stack) and the off-screen painter behind `ink render` |
 | `ink` | The Wi-Fi dev kit CLI, symlinked to `~/.local/bin/ink` |
+| `emulator.md`, `emu`, `patch-emu-eval.lua` | KOReader emulator on the Mac (Aura One screen, greyscale, hidden): `emu start\|stop\|shot\|eval\|reload\|tap`, mirroring `ink`; test there first, the reader last. What it can't test |
 | `inject.lua` | Touch injector `ink` runs on the device; no direct use |
 | `fbz.lua` | Screenshot grabber `ink shot` runs on the device: zstd-compresses the framebuffer; no direct use |
 | `settings.lua` | Settings editor `ink get/set` runs on the device through KOReader's own LuaSettings; no direct use |
