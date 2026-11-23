@@ -263,6 +263,8 @@ end
 
 local ffi = require("ffi")
 local BB8 = 1
+-- A change over this share of the screen is a new page, not a control update.
+local PAGE_AREA = 0.25
 -- Changed pixels closer than this merge into one refresh; each ioctl costs more than a few extra pixels.
 local GAP = 16
 -- Anti-aliased text has grey pixels that A2 can't show; while a control moves they refresh properly this often.
@@ -357,10 +359,23 @@ function Kit.Input:inputRefresh(h)
     for r = 0, rows - 1 do ffi.copy(shadow + r * wpr * 8, base + r * stride, wpr * 8) end
     self:paintTo(bb, 0, 0)
     local moving = self:inputBusy()
+    local boxes, all = {}, nil
+    diffBoxes(shadow, base, stride, wpr, rows, self.input_cols, function(x, y, w, h, grey)
+        local b = { x = x, y = y + top, w = w, h = h, grey = grey }
+        table.insert(boxes, b)
+        all = union(all, b)
+    end)
+    -- A page change redraws most of the screen: strip by strip it crawls down like a scan line and the UI
+    -- waveform leaves ghosts, so it gets one flashing refresh over everything that changed instead.
+    if not moving and all and all.w * all.h > PAGE_AREA * bb:getWidth() * bb:getHeight() then
+        Screen:refreshFlashUI(all.x, all.y, all.w, all.h)
+        self.input_last = all
+        return
+    end
     -- Everything this frame refreshes; the next frame waits before refreshing over any of it.
     local frame
-    diffBoxes(shadow, base, stride, wpr, rows, self.input_cols, function(x, y, w, h, grey)
-        y = y + top
+    for _, b in ipairs(boxes) do
+        local x, y, w, h, grey = b.x, b.y, b.w, b.h, b.grey
         -- A refresh over pixels still mid-update can leave them blank (slow drags hit the same spot each
         -- frame), so an overlapping one waits for the last to finish; pan events coalesce meanwhile.
         local last = self.input_last
@@ -380,7 +395,7 @@ function Kit.Input:inputRefresh(h)
         else
             Screen:refreshUI(x, y, w, h)
         end
-    end)
+    end
     self.input_last = frame or self.input_last
 end
 
