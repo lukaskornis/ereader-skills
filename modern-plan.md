@@ -45,7 +45,8 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    search (then KOReader's FileSearcher) and Shelf's Send code use it. Still InputDialog: Typewriter Save as,
    Claude chat opening prompt (multi-line), relay address, rename chat, compose (multi-line, model/effort rows),
    and the Shelf search's results list is KOReader's stock Menu. Multi-line input needs a field that wraps.
-8. Sudoku app (research best apps first with a sonnet subagent; logic.lua + golden tape; Shelf tile).
+8. DONE: Sudoku app (`sudoku/`: seeded unique-solution generator graded by technique, golden tape, notes, undo,
+   conflicts, saved game, menu foldout, Shelf tile; kit got sudoku, eraser, arrow-back-up, dots-vertical icons).
 9. Crossword app (same; needs keyboard; word list/clue source offline).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
