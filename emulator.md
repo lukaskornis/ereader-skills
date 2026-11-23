@@ -1,0 +1,34 @@
+# KOReader emulator on the Mac
+
+Test plugins on the Mac first; the Kobo is only for the final manual check. `emu` drives a hidden KOReader shaped like the Aura One, with the same checks as `ink`.
+
+## Setup (done once, 2026-11-23)
+- No stable release ships a Mac build. The nightly does: `gh release download ota -R koreader/koreader -p 'koreader-macos-11.0-arm64-*.7z'`, unpack with `7zz x` (`brew install sevenzip`), move `KOReader.app` to `~/Applications`, then `xattr -dr com.apple.quarantine`. Installed: v2026.07.2-351 (2026-11-21); the reader runs v2026.07.1.
+- `~/.local/bin/emu` is a small wrapper that runs `emu` from the main checkout, or from the glow worktree until `feat/glow` is merged.
+- `emu start` sets up the rest on every run: its own data folder (`~/Library/Application Support/koreader-emu`, through `KO_HOME`, so the desktop KOReader's settings are untouched), `books/` as home, the Shelf and Glow plugins, and `patch-emu-eval.lua` as `patches/2-emu-eval.lua`. Put test books in that `books/` folder.
+
+## Commands
+`emu <command>`; all return the moment KOReader has answered, no sleeps.
+
+| Command | What it does |
+|---|---|
+| `emu start` | Launch hidden (no Dock focus, no window), return once the first screen is up. 0.5 s |
+| `emu stop`, `emu restart` | Quit KOReader (it saves settings), or quit and start |
+| `emu shot [OUT] [--max N]` | Screenshot, default `/tmp/emu_shot.png`, 400 px on the long side like `ink`; prints the tap scale (4.68). 0.2 s |
+| `emu eval CODE` | Run Lua inside KOReader; same rules as `ink eval` (bare expression prints its value, `-` reads stdin). 0.1 s |
+| `emu reload NAME` | Copy the repo's plugins in again and hot-reload plugin NAME with `reload.lua`. No push step |
+| `emu tap X Y` | Tap in full-res pixels (screenshot pixels times the scale), sent as a KOReader gesture event |
+| `emu log [N]` | Tail of KOReader's stdout log (`emu.log` in the data folder) |
+| `emu show`, `emu hide` | Show the window to look or click by hand, hide it again |
+
+## How it works
+- Screen: the window is a small stand-in (macOS clips windows to the display and doubles them on Retina). The patch sizes the screen itself to 1404x1872 at 300 dpi (`EMULATE_READER_DPI`) and redoes it after any window resize. `EMULATE_BW_SCREEN` turns colour off. `EMULATE_BB_TYPE=BB8` would be truer to the panel but converts every pixel in Lua on each paint, so it is off.
+- Eval: the SDL build has no input fds, so `ink`'s FIFO trick can't work. `emu` writes the code to `/tmp/emu-eval.lua`, then `open -g -a KOReader.app /tmp/emu-kick.txt`; macOS delivers that as an SDL drop-file event, which the patch catches by name (it arrives as `/private/tmp/...`) and runs the code on the next tick. Nothing polls. A kick sent before the patch is loaded would open the .txt as a book, so `emu start` waits for `/tmp/emu-ready`, written by the patch after the first paint.
+- Plugins are copied, not linked: KOReader opening a file through a link into `~/Documents` blocks on a macOS privacy prompt (the app hung in `fopen`). They go into the app's own `Contents/koreader/plugins`, as on the reader, because Shelf finds Cover Browser beside itself. The app is ad-hoc signed and not quarantined, so changing its bundle is safe; a new download needs `emu start` once to copy them back.
+
+## What it can't test
+- The device model is `macOS` (Desktop), not a Kobo: no frontlight, no light sensor, no LED, no battery driver (it shows the Mac's), no suspend. Glow hides itself (`disabled`), so test Glow's logic with `luajit glow/logic_test.lua` and its light on the Kobo.
+- E-ink: no waveforms, ghosting, refresh timing or partial-update artefacts; `ink time` measurements have no twin. Speed is the Mac's, far faster than the reader.
+- Taps are gesture events, not raw touches: swipes, holds and multi-touch need their own events (not added yet).
+- Wi-Fi is faked off; patches that touch device files (`/sys`, `/dev`) do nothing.
+- Rendering is RGB greyed, not the 8-bit panel; covers and dithering can look slightly different.

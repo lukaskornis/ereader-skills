@@ -26,6 +26,8 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Network never blocks the UI: every request, download and upload runs in a subprocess (`FFIUtil.runInSubProcess`, polled with `scheduleIn`; see `Bookdrop.*Async` in the Shelf or the Books app's `net.lua`). The screen always says in words what it is doing and why it waits: "Turning on Wi-Fi…", "Getting a code…", "Downloading X… 1.2 MB", "Can't reach X. Retrying in 5 s." Never a screen that looks frozen. KOReader's own Wi-Fi start blocks a few seconds: show the status and `forceRePaint` before it (2026-11-22).
 - On an open question he usually types a message instead of answering a picker: pick the default, say it in one line, go.
 
+- House style, components and token-lean mock rounds: `ui-style.md` (binding; read before any UI work).
+
 ## Dev loop
 - Pure logic on the Mac, the reader only for touch, panel and look. "Why are you testing every time on the real tablet?"
 - One shell line per check: push or `ink reload`, `ink eval` setup, input, one `ink shot` at the end. No `sleep`: reload, time and eval return once settled. Paint kept adding `sleep 1.5` after he complained.

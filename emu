@@ -1,0 +1,146 @@
+#!/bin/sh
+# KOReader emulator on the Mac, shaped like `ink`: an Aura One screen (1404x1872, 300 dpi, greyscale) running the
+# prebuilt macOS KOReader with this repo's plugins linked in. See emulator.md.
+set -eu
+
+HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+APP="${EMU_APP:-$HOME/Applications/KOReader.app}"
+DATA="${EMU_HOME:-$HOME/Library/Application Support/koreader-emu}"
+LOG="$DATA/emu.log"
+KICK=/tmp/emu-kick.txt SCRIPT=/tmp/emu-eval.lua OUT=/tmp/emu-eval.out READY=/tmp/emu-ready
+PLUGINS="shelf/shelf.koplugin glow/glow.koplugin"
+SHOT_MAX=400
+
+die() { echo "emu: $*" >&2; exit 1; }
+running() { pgrep -f "$APP/Contents/MacOS/koreader" >/dev/null; }
+
+# Waits for a file KOReader writes; returns the moment it appears.
+wait_for() {
+    n=0
+    while [ ! -e "$1" ]; do
+        n=$((n + 1))
+        [ "$n" -gt "$2" ] && return 1
+        sleep 0.02
+    done
+}
+
+eval_lua() {
+    running || die "KOReader is not running (emu start)"
+    rm -f "$OUT"
+    printf '%s\n' "$1" > "$SCRIPT"
+    open -g -a "$APP" "$KICK"
+    wait_for "$OUT" 1500 || die "no answer from KOReader in 30 s (emu log)"
+    cat "$OUT"
+}
+
+# Copies, not links: KOReader reading through a link into ~/Documents blocks on a macOS privacy prompt.
+# They go next to the built-in plugins, as on the reader, because Shelf finds Cover Browser beside itself.
+# The app is ad-hoc signed and not quarantined, so changing its bundle is safe.
+sync_plugins() {
+    for p in $PLUGINS; do rsync -a --delete "$HERE/$p/" "$APP/Contents/koreader/plugins/$(basename "$p")/"; done
+}
+
+setup() {
+    [ -d "$APP" ] || die "no KOReader app at $APP; see emulator.md"
+    mkdir -p "$DATA/patches" "$DATA/books"
+    sync_plugins
+    cp "$HERE/patch-emu-eval.lua" "$DATA/patches/2-emu-eval.lua"
+    : > "$KICK"
+    [ -e "$DATA/settings.reader.lua" ] && return
+    cat > "$DATA/settings.reader.lua" <<EOF
+return {
+    ["home_dir"] = "$DATA/books",
+    ["lastdir"] = "$DATA/books",
+    ["start_with"] = "filemanager",
+    ["quickstart_shown_version"] = 999999999,
+    ["emulator_fake_wifi_connected"] = false,
+}
+EOF
+}
+
+cmd_start() {
+    running && { echo "already running"; return; }
+    setup
+    rm -f "$READY"
+    # The window is a small stand-in; the patch sizes the screen itself to 1404x1872.
+    # -j launches hidden and -g keeps focus where it is; the window is then hidden from inside (below).
+    open -j -g -a "$APP" --stdout "$LOG" --stderr "$LOG" \
+        --env KO_HOME="$DATA" --env EMULATE_READER_W=351 --env EMULATE_READER_H=468 \
+        --env EMULATE_READER_DPI=300 --env EMULATE_BW_SCREEN=1
+    wait_for "$READY" 1500 || die "KOReader did not come up in 30 s (emu log)"
+    echo started
+}
+
+cmd_stop() {
+    running || { echo "not running"; return; }
+    osascript -e 'quit app id "rocks.koreader"' >/dev/null 2>&1 || true
+    n=0
+    while running; do
+        n=$((n + 1))
+        [ "$n" -gt 500 ] && { pkill -f "$APP/Contents/MacOS/koreader"; break; }
+        sleep 0.02
+    done
+    echo "stopped"
+}
+
+cmd_shot() {
+    out=/tmp/emu_shot.png max=$SHOT_MAX
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --max) max="$2"; shift 2 ;;
+            *) out="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; shift ;;
+        esac
+    done
+    r="$(eval_lua "require('device').screen:shot('$out'); return 'ok'")"
+    [ "$r" = ok ] || die "$r"
+    if [ "$max" -gt 0 ] && [ "$(sips -g pixelHeight "$out" | awk '/pixelHeight/{print $2}')" -gt "$max" ]; then
+        sips -Z "$max" "$out" >/dev/null
+        echo "$out scale $(echo "scale=2; 1872 / $max" | bc)"
+    else
+        echo "$out"
+    fi
+}
+
+cmd_eval() {
+    [ $# -gt 0 ] || die "eval needs Lua code, or - to read it from stdin"
+    if [ "$1" = - ]; then code="$(cat)"; else code="$*"; fi
+    # A bare one-line expression prints its value, like ink.
+    case "$code" in
+        return*|local*|for*|if*|do*|while*) ;;
+        *) [ "$(printf '%s\n' "$code" | wc -l)" -le 1 ] && code="return $code" ;;
+    esac
+    r="$(eval_lua "$code")"
+    echo "$r"
+    case "$r" in error*) exit 1 ;; esac
+}
+
+cmd_reload() {
+    [ $# -eq 1 ] || die "reload needs a plugin NAME"
+    sync_plugins
+    r="$(eval_lua "local NAME = \"$1\"
+$(cat "$HERE/reload.lua")")"
+    echo "$r"
+    case "$r" in error*) exit 1 ;; esac
+}
+
+cmd_tap() {
+    [ $# -eq 2 ] || die "tap needs X Y in full-resolution pixels"
+    cmd_eval "do local Geom = require('ui/geometry'); local Event = require('ui/event')
+require('ui/uimanager'):sendEvent(Event:new('Gesture', {ges = 'tap', pos = Geom:new{x = $1, y = $2, w = 0, h = 0}, time = require('ui/time').now()})) end"
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    restart) cmd_stop; cmd_start ;;
+    shot) cmd_shot "$@" ;;
+    eval) cmd_eval "$@" ;;
+    reload) cmd_reload "$@" ;;
+    tap) cmd_tap "$@" ;;
+    log) tail -n "${1:-40}" "$LOG" ;;
+    show) eval_lua 'EMU.show(); return "shown"' ;;
+    hide) eval_lua 'EMU.hide(); return "hidden"' ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|log [N]|show|hide" ;;
+esac

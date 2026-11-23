@@ -10,6 +10,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `kobo.md` | Anything Kobo; it lists what is verified and what isn't |
 | `kindle.md` | Anything Kindle: ink hookup, what is verified, home folder, page-turn quality, safety |
 | `speed-kobo.md` | Kobo speed settings, measurements, CPU and page-turn patches |
+| `ui-style.md` | UI rulebook for every app: shared component kit, grid, look, behaviour, process, token-lean mock rounds. Read before any UI work |
 | `koreader-apps.md` | Starting or continuing a plugin app: layout, Mac logic tests, Shelf tile, UI rules, fast dev loop, cheap screen checks, handoffs, extension points |
 | `koreader-patches.md` | Writing user patches or plugins: stages, menu items, refresh, busybox gotchas |
 | `koreader-redraw.md` | How KOReader repaints and refreshes: setDirty, modes, promotion, e-ink settings, measured timings. Read before uimanager.lua |
@@ -27,13 +28,16 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `patch-sharp-ui.lua` | KOReader user patch, installed as `patches/2-sharp-ui.lua` on Kindle only: menus refresh with GC16, SVG icon edges snapped with a steep alpha ramp (grey fringes gone) |
 | `patch-led-signals.lua` | KOReader user patch, installed as `patches/2-led-signals.lua` on Kobo: the power LED blinks while Wi-Fi connects, stays on while a book arrives (Send, `ink push`), flashes on each `ink eval`/`ink sh`; Settings > Device > LED signals; hidden without an LED |
 | `patch-menu-prebuild.lua` | KOReader user patch, installed as `patches/2-menu-prebuild.lua` on Kobo and Kindle: reader menu built right after a book opens |
-| `patch-auto-light.lua`, `auto_light_test.lua` | KOReader user patch, installed as `patches/2-auto-light.lua` on Kobo: the front light follows the room light (ambient light sensor), learns from your own changes, off in daylight; Settings > Device > Auto light; hidden without the sensor. `luajit auto_light_test.lua` tests the mapping |
+| `glow/glow.md` | The Glow plugin (Kobo with red, green and white light strings): the light colour walks your own ramp white → yellow → orange → red, KOReader's warmth slider walks it; the light follows the room (dark, lamp, sun scenes from the light sensor), learns from your changes, fades over 3 s; Settings > Device > Glow. `luajit glow/logic_test.lua` tests the logic |
 | `patch-ink-eval.lua` | Dev-only KOReader user patch, installed as `patches/2-ink-eval.lua` on Kobo and Kindle: lets `ink eval` and `ink reload` run Lua inside the running KOReader, and reports when the UI is idle and the panel done, so `ink time`, `restart`, `reload` and `burst.sh` stop at once |
 | `prof-timers.lua` | `ink -d kobo eval - < prof-timers.lua`: wraps reader close, file manager, `_repaint`, shelf paint and every refresh mode with timers; read `_G.PROF.log` / `_G.PROF.rlog` after the action |
 | `prof-open.lua` | `ink -d kobo eval - < prof-open.lua`, open a book, then read `_G.PO.log`: each book-open stage (popup, document open, every module, crengine load and render, events) and every panel refresh with its waveform |
 | `burst.sh`, `burst-timers.lua`, `panel-probe.lua` | Swipe-burst test: `ink sh 'cat > /tmp/burst.sh' < burst.sh` (plus `inject.lua` to `/tmp/inject.lua`), then `ink sh 'cd <koreader> && eval $(./fbink -e); set -- 10 140; . /tmp/burst.sh'`; it prints when the last page was painted and the panel done after the last swipe. For per-turn detail, `ink eval - <` the two Lua files first and read `_G.BT.log` |
 | `reload.lua` | Plugin hot-reload script `ink reload` runs inside KOReader; no direct use |
+| `paperkit_mock.py` | Mock generator with the paper kit's components and numbers; mocks are a few calls, rendered to SVG and a small PNG |
+| `probes/*.lua` | One-line state checks for `ink probe` (light, sensor, stack) and the off-screen painter behind `ink render` |
 | `ink` | The Wi-Fi dev kit CLI, symlinked to `~/.local/bin/ink` |
+| `emulator.md`, `emu`, `patch-emu-eval.lua` | KOReader emulator on the Mac (Aura One screen, greyscale, hidden): `emu start\|stop\|shot\|eval\|reload\|tap`, mirroring `ink`; test there first, the reader last. What it can't test |
 | `inject.lua` | Touch injector `ink` runs on the device; no direct use |
 | `fbz.lua` | Screenshot grabber `ink shot` runs on the device: zstd-compresses the framebuffer; no direct use |
 | `settings.lua` | Settings editor `ink get/set` runs on the device through KOReader's own LuaSettings; no direct use |
