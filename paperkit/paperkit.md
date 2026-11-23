@@ -81,21 +81,27 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   with bookdrop.cc's `Date`, which Shelf runs once Wi-Fi is up). The top bar hides the clock while it can't be.
 - `paper/ink.lua`: handwriting recognition, no KOReader requires; `luajit paperkit/ink_test.lua`. A $P point-cloud
   recognizer: strokes (flat `{x1, y1, x2, y2, ...}`, any units, y down) resample to 32 points, scale by the larger
-  side and centre; stroke order, direction and count don't matter. `Ink.new{ templates = Ink.digits(), samples }`,
-  `rec:recognize(strokes, allow, keep)` gives `label` (nil under `Ink.THRESHOLD`), `score`, `second`, `ranked`;
-  `allow` limits the labels (Sudoku drops 0). `rec:add(label, strokes)` teaches a personal sample (4 kept per label,
-  oldest dropped); `rec:samples()` / `samples =` round-trip them through settings (`paper_ink_samples`, shared by
-  every app). `Ink.isScribble(strokes)` spots an erase zigzag (3+ sharp reversals, ink 2x longer than its size).
-  Templates are data: `paper/ink_digits.lua` holds 0-9 written the common ways (1 with and without flag and base,
-  open and closed 4, 7 with bar, three 9s...); letters go in a sibling file of the same shape. Synthetic set
-  (seeded slant, aspect, shear, wobble, jitter, trimmed and reversed strokes): 97.4% of template variants and 96%
-  of a separately written hand-like set read right, 1/7, 4/9, 5/6, 3/8 confusions at most 1.9%; 0.9 ms a read on the
-  Mac (about 9-18 ms on the Kobo, more with many personal samples).
+  side and centre; each point also carries its line's undirected direction (weight `Ink.ANGLE`), so a D's straight
+  back and an O's round side differ; stroke order, direction and count still don't matter. `Ink.new{ templates =
+  Ink.digits() or Ink.letters(), labels = Ink.set("123456789"), samples }`; `labels` is the reader's own label set
+  (the default `allow`), so a digit sample never answers in a letter grid; samples load and save whole, every app's.
+  `rec:recognize(strokes, allow, keep)` gives `label` (nil under `Ink.THRESHOLD`), `score`, `second`, `ranked`. 30+
+  candidate templates first go through a coarse pass at half the points; its 8 best labels get the full match.
+  `rec:add(label, strokes)` teaches a personal sample (4 kept per label, oldest dropped); `rec:samples()` / `samples =`
+  round-trip them through settings (`paper_ink_samples`, shared by every app). `Ink.isScribble(strokes, turns)` spots
+  an erase zigzag (3+ sharp reversals, ink 2x longer than its size; letters pass `Ink.SCRIBBLE_TURNS_LETTERS` = 5,
+  since M and W turn back three times). Templates are data: `paper/ink_digits.lua` holds 0-9 written the common ways
+  (1 with and without flag and base, open and closed 4, 7 with bar, three 9s...), `paper/ink_letters.lua` A-Z
+  capitals (48: two-stroke and one-stroke shapes alike, G with and without spur, three Ms, serif and plain I...).
+  Synthetic set (seeded slant, aspect, shear, wobble, jitter, trimmed and reversed strokes, read against templates
+  and a separately written hand-like set): digits 98.4% / 99.0% right, 1/7, 4/9, 5/6, 3/8 confusions at most 1.9%;
+  letters 96.0% / 92.8%, hard pairs (O/D/Q, U/V, C/G, I/T/L, E/F, M/N/W, P/R/B, S/Z, H/N, K/X) at most 7.5% (R read
+  as P); about 1.1 ms a read on the Mac for either set (about 11-22 ms on the Kobo, more with many personal samples).
 - `paper/pen.lua`: a live ink trail for a Page: `Pen.new(page, r)`, `pen:line(x1, y1, x2, y2)` paints a round-ended
   segment straight into the screen and sends the batch's box as one A2 refresh on the next tick; `pen:stop()` drops
   a pending batch. The trail isn't part of the page, so the next Kit.Input repaint diffs it away. KOReader only
   starts a pan after 35 dp, so a page taking pen strokes lowers `Device.input.gesture_detector.PAN_THRESHOLD`
-  while it is active and restores it on close (Sudoku), and listens for `multiswipe` (a fast stroke that turned).
+  while it is active and restores it on close (Sudoku, Crossword), and listens for `multiswipe` (a fast stroke that turned).
 - `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.
 
 ## Live top bar

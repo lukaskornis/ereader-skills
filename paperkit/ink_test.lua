@@ -85,14 +85,15 @@ local DIGITS = {}
 for d = 0, 9 do DIGITS[tostring(d)] = true end
 
 local PER = 40
-local function run(set, name)
+local function run(set, name, r_, allow)
+    r_, allow = r_ or rec, allow or DIGITS
     local right, total, rejected, worst = 0, 0, 0, 0
     local confusion = {}
     local t0 = os.clock()
     for _, item in ipairs(set) do
         for _ = 1, PER do
             local s0 = os.clock()
-            local r = rec:recognize(distort(item[2]), DIGITS)
+            local r = r_:recognize(distort(item[2]), allow)
             worst = math.max(worst, os.clock() - s0)
             total = total + 1
             if r.label == item[1] then right = right + 1 end
@@ -186,6 +187,79 @@ for d = 1, 9 do no_zero[tostring(d)] = true end
 check(rec:recognize(Ink.digits()[1][2], no_zero).best ~= "0", "allow set ignored")
 
 print(string.format("timing    %.2f ms per read on this Mac; at 10-20x slower about %.0f-%.0f ms on the Kobo", ms, ms * 10, ms * 20))
+
+-- Letters: the same distortions over the A-Z templates and a separate hand-like set (straight-segment
+-- polylines in a 70 x 100 box, written apart from the templates), read against letters only.
+local LETTERS = Ink.set("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+local HAND_LETTERS = {
+    { "A", { { 4, 98, 22, 40, 34, 2, 48, 44, 66, 100 }, { 16, 64, 54, 66 } } },
+    { "B", { { 12, 100, 12, 2, 40, 2, 54, 12, 54, 34, 38, 48, 12, 50 }, { 12, 50, 46, 50, 62, 64, 60, 88, 42, 100, 12, 100 } } },
+    { "C", { { 62, 14, 46, 2, 24, 4, 8, 24, 4, 56, 12, 84, 32, 100, 52, 98, 66, 84 } } },
+    { "D", { { 10, 2, 10, 100 }, { 10, 2, 38, 4, 60, 22, 66, 52, 58, 80, 36, 98, 10, 100 } } },
+    { "E", { { 60, 2, 10, 2, 10, 100, 62, 98 }, { 12, 50, 46, 48 } } },
+    { "F", { { 10, 100, 10, 2, 62, 2 }, { 10, 46, 46, 46 } } },
+    { "G", { { 64, 16, 46, 2, 24, 4, 8, 26, 6, 60, 16, 86, 36, 100, 58, 94, 70, 74, 70, 56, 46, 56 } } },
+    { "H", { { 10, 0, 12, 100 }, { 60, 0, 58, 100 }, { 12, 52, 58, 48 } } },
+    { "I", { { 22, 0, 20, 100 } } },
+    { "J", { { 50, 0, 50, 70, 44, 90, 30, 100, 14, 94, 8, 78 } } },
+    { "K", { { 12, 0, 12, 100 }, { 58, 2, 14, 54 }, { 26, 44, 62, 100 } } },
+    { "L", { { 12, 0, 10, 98, 62, 100 } } },
+    { "M", { { 4, 100, 8, 2, 38, 64, 68, 2, 74, 100 } } },
+    { "N", { { 10, 100, 12, 0, 58, 98, 62, 0 } } },
+    { "O", { { 36, 0, 12, 12, 2, 46, 10, 82, 36, 100, 60, 86, 70, 50, 60, 14, 36, 0 } } },
+    { "P", { { 12, 100, 12, 0, 44, 2, 58, 14, 56, 36, 40, 48, 12, 50 } } },
+    { "Q", { { 36, 0, 12, 12, 2, 46, 10, 82, 36, 100, 60, 86, 70, 50, 60, 14, 36, 0 }, { 44, 72, 72, 98 } } },
+    { "R", { { 12, 100, 12, 0, 44, 2, 58, 14, 56, 36, 40, 48, 12, 50, 60, 100 } } },
+    { "S", { { 60, 12, 44, 0, 20, 2, 8, 18, 14, 38, 50, 56, 62, 76, 52, 96, 26, 100, 6, 86 } } },
+    { "T", { { 2, 2, 68, 0 }, { 36, 0, 34, 100 } } },
+    { "U", { { 10, 0, 10, 70, 22, 94, 38, 100, 54, 92, 62, 70, 62, 0 } } },
+    { "V", { { 2, 0, 36, 100, 68, 2 } } },
+    { "W", { { 0, 0, 16, 100, 38, 26, 60, 100, 78, 0 } } },
+    { "X", { { 6, 2, 62, 98 }, { 62, 0, 8, 100 } } },
+    { "Y", { { 4, 0, 34, 48, 64, 0 }, { 34, 48, 36, 100 } } },
+    { "Z", { { 6, 2, 64, 2, 6, 98, 66, 98 } } },
+}
+local lrec = Ink.new{ templates = Ink.letters(), labels = LETTERS }
+local lacc_t, lconf_t, lms = run(Ink.letters(), "letters", lrec, LETTERS)
+local lacc_h, lconf_h = run(HAND_LETTERS, "hand A-Z", lrec, LETTERS)
+check(lacc_t >= 0.95, "letter template variants under 95%: " .. lacc_t)
+check(lacc_h >= 0.90, "hand-like letters under 90%: " .. lacc_h)
+local lsamples = {}
+for _, set in ipairs({ Ink.letters(), HAND_LETTERS }) do
+    for _, t in ipairs(set) do lsamples[t[1]] = (lsamples[t[1]] or 0) + PER end
+end
+local worst_pair, worst_rate = "", 0
+for _, group in ipairs({ "ODQ", "UV", "CG", "ITL", "EF", "MNW", "PRB", "SZ", "HN", "KX" }) do
+    for a in group:gmatch(".") do
+        for b in group:gmatch(".") do
+            if a ~= b then
+                local key = a .. ">" .. b
+                local rate = ((lconf_t[key] or 0) + (lconf_h[key] or 0)) / lsamples[a]
+                if rate > worst_rate then worst_pair, worst_rate = key, rate end
+                check(rate <= 0.08, "letter confusion " .. key .. " " .. rate)
+            end
+        end
+    end
+end
+print(string.format("confusion worst hard letter pair %s: %4.1f%%", worst_pair, 100 * worst_rate))
+local lzig = 0
+for _, set in ipairs({ Ink.letters(), HAND_LETTERS }) do
+    for _, item in ipairs(set) do
+        for _ = 1, PER do
+            if Ink.isScribble(distort(item[2]), Ink.SCRIBBLE_TURNS_LETTERS) then lzig = lzig + 1 end
+        end
+    end
+end
+print(string.format("scribble  %d letters taken for a scribble", lzig))
+check(lzig == 0, "letters read as scribbles: " .. lzig)
+-- The reader's own label set holds: a digit sample never answers in a letter grid, nor a letter in Sudoku.
+local mixed = Ink.new{ templates = Ink.letters(), labels = LETTERS }
+mixed:add("7", { { 4, 2, 56, 2, 22, 100 } })
+check(mixed:recognize({ { 4, 2, 56, 2, 22, 100 } }).best ~= "7", "label set ignored")
+check(#mixed:samples() == 1, "foreign samples dropped from the save")
+print(string.format("timing    letters %.2f ms per read on this Mac (%d templates); about %.0f-%.0f ms on the Kobo",
+    lms, #Ink.letters(), lms * 10, lms * 20))
+check(lms * 20 <= 50, "letter read over 50 ms at 20x")
 if fails > 0 then
     print(fails .. " failed")
     os.exit(1)

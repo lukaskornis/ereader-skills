@@ -2,8 +2,8 @@
 Ink: handwriting recognition for single characters drawn with one or more strokes, no KOReader requires.
 A $P point-cloud recognizer (Vatavu, Anthony, Wobbrock 2012): the strokes are resampled to N points along their
 length, scaled by their larger side and centred, then compared with each template by a greedy cloud match. Stroke
-order, direction and count don't matter, only where the ink is. Templates are data (`paper/ink_digits.lua`;
-letters can follow as another file) plus personal samples the user taught by correcting a misread.
+order, direction and count don't matter, only where the ink is. Templates are data (`paper/ink_digits.lua`,
+`paper/ink_letters.lua`) plus personal samples the user taught by correcting a misread.
 
     local Ink = require("paper.ink")
     local rec = Ink.new{ templates = Ink.digits(), samples = saved }
@@ -19,12 +19,14 @@ Ink.__index = Ink
 Ink.N = 32
 -- A match's mean point distance (in units of the drawing's larger side) maps to a score: 1 = identical,
 -- 0 = this far apart or worse.
-Ink.FAR = 0.12
+Ink.FAR = 0.15
 -- Reads under this score are rejected: calibrated on the synthetic set in ink_test.lua, where every digit
 -- scores above it and random scrawls mostly fall below.
 Ink.THRESHOLD = 0.28
 -- Personal samples kept per label; the oldest goes first.
 Ink.MAX_SAMPLES = 4
+-- Weight of a point's line direction against its place (see orient).
+Ink.ANGLE = 0.08
 
 local sqrt, floor, huge = math.sqrt, math.floor, math.huge
 
@@ -57,18 +59,18 @@ end
 
 -- n points spaced evenly along the ink; the gaps between strokes are not ink, so no point lands there.
 local function resample(strokes, n)
-    local xs, ys = {}, {}
+    local xs, ys, sid = {}, {}, {}
     local len = inkLength(strokes)
     local first = strokes[1]
     if len == 0 then
-        for i = 1, n do xs[i], ys[i] = first[1], first[2] end
-        return xs, ys
+        for i = 1, n do xs[i], ys[i], sid[i] = first[1], first[2], i end
+        return xs, ys, sid
     end
     local step = len / (n - 1)
     local acc = 0
-    xs[1], ys[1] = first[1], first[2]
+    xs[1], ys[1], sid[1] = first[1], first[2], 1
     local k = 1
-    for _, s in ipairs(strokes) do
+    for si, s in ipairs(strokes) do
         -- The distance carried over from the last stroke still counts, so spacing stays even over all the ink.
         local px, py = s[1], s[2]
         for j = 3, #s - 1, 2 do
@@ -78,7 +80,7 @@ local function resample(strokes, n)
                 local t = (step - acc) / d
                 px, py = px + t * (qx - px), py + t * (qy - py)
                 k = k + 1
-                xs[k], ys[k] = px, py
+                xs[k], ys[k], sid[k] = px, py, si
                 d = sqrt((qx - px) ^ 2 + (qy - py) ^ 2)
                 acc = 0
             end
@@ -89,15 +91,34 @@ local function resample(strokes, n)
     local last = strokes[#strokes]
     while k < n do
         k = k + 1
-        xs[k], ys[k] = last[#last - 1], last[#last]
+        xs[k], ys[k], sid[k] = last[#last - 1], last[#last], #strokes
     end
-    return xs, ys
+    return xs, ys, sid
+end
+
+-- Each point's line direction, undirected (doubled angle, so up and down are the same), times Ink.ANGLE:
+-- a D's straight back and an O's round side sit in the same place but run differently.
+local function orient(xs, ys, sid, n)
+    local cs, sn = {}, {}
+    local w = Ink.ANGLE
+    for i = 1, n do
+        local a = (i > 1 and sid[i - 1] == sid[i]) and i - 1 or i
+        local b = (i < n and sid[i + 1] == sid[i]) and i + 1 or i
+        local dx, dy = xs[b] - xs[a], ys[b] - ys[a]
+        local d2 = dx * dx + dy * dy
+        if d2 > 0 then
+            cs[i], sn[i] = w * (dx * dx - dy * dy) / d2, w * 2 * dx * dy / d2
+        else
+            cs[i], sn[i] = 0, 0
+        end
+    end
+    return cs, sn
 end
 
 -- The cloud: resampled, scaled so the larger side is 1 (aspect kept: a 1 stays thin), centred on its centroid.
 function Ink.cloud(strokes, n)
     n = n or Ink.N
-    local xs, ys = resample(strokes, n)
+    local xs, ys, sid = resample(strokes, n)
     local x0, y0, x1, y1 = huge, huge, -huge, -huge
     for i = 1, n do
         if xs[i] < x0 then x0 = xs[i] end
@@ -114,7 +135,8 @@ function Ink.cloud(strokes, n)
     end
     cx, cy = cx / n, cy / n
     for i = 1, n do xs[i], ys[i] = xs[i] - cx, ys[i] - cy end
-    return { xs = xs, ys = ys, n = n }
+    local cs, sn = orient(xs, ys, sid, n)
+    return { xs = xs, ys = ys, cs = cs, sn = sn, n = n }
 end
 
 -- Greedy match from point `start` of a: each a point takes its nearest free b point; earlier pairs weigh more.
@@ -122,15 +144,16 @@ end
 local function cloudDistance(a, b, start, matched, cutoff)
     local n = a.n
     local ax, ay, bx, by = a.xs, a.ys, b.xs, b.ys
+    local ac, as, bc, bs = a.cs, a.sn, b.cs, b.sn
     for j = 1, n do matched[j] = false end
     local sum, i = 0, start
     for step = 0, n - 1 do
-        local px, py = ax[i], ay[i]
+        local px, py, pc, ps = ax[i], ay[i], ac[i], as[i]
         local best, bj = huge, 1
         for j = 1, n do
             if not matched[j] then
-                local dx, dy = px - bx[j], py - by[j]
-                local d = dx * dx + dy * dy
+                local dx, dy, dc, ds = px - bx[j], py - by[j], pc - bc[j], ps - bs[j]
+                local d = dx * dx + dy * dy + dc * dc + ds * ds
                 if d < best then best, bj = d, j end
             end
         end
@@ -162,10 +185,12 @@ local function weightSum(n)
     return w
 end
 
--- templates: { { label, strokes } } (Ink.digits()); samples: what samples() returned earlier.
+-- templates: { { label, strokes } } (Ink.digits(), Ink.letters()); samples: what samples() returned earlier
+-- (every app's, kept whole so saving them back loses none); labels: the label set this reader answers with
+-- (Ink.set("123456789")), the default `allow` of recognize, so a digit sample never reads in a letter grid.
 function Ink.new(opts)
     opts = opts or {}
-    local self = setmetatable({ n = opts.n or Ink.N, list = {}, user = {} }, Ink)
+    local self = setmetatable({ n = opts.n or Ink.N, list = {}, user = {}, labels = opts.labels }, Ink)
     self.matched = {}
     self.wsum = weightSum(self.n)
     for _, t in ipairs(opts.templates or {}) do
@@ -225,24 +250,36 @@ function Ink.unpackCloud(points, n)
         if k % 2 == 1 then xs[i] = tonumber(v) else ys[i] = tonumber(v) end
     end
     if k ~= 2 * n then return nil end
-    return { xs = xs, ys = ys, n = n }
+    -- Stroke breaks aren't saved: the direction is taken along the whole cloud, which only blurs a corner.
+    local sid = {}
+    for i = 1, n do sid[i] = 1 end
+    local cs, sn = orient(xs, ys, sid, n)
+    return { xs = xs, ys = ys, cs = cs, sn = sn, n = n }
 end
 
 -- Best label, its score and the runner-up label; label is nil when the best score is under the threshold.
 -- allow: optional set of labels to consider (Sudoku leaves out 0). ranked: labels best first, up to `keep`.
-function Ink:recognize(strokes, allow, keep)
-    assert(strokes and #strokes > 0, "Ink:recognize needs strokes")
-    keep = keep or 4
-    local cloud = Ink.cloud(strokes, self.n)
-    -- Best distance per label, kept for the `keep` best labels; any template worse than the last of them
-    -- can't change the ranking, so its match stops early.
-    local best = {}
-    local ranked = {}
-    for _, t in ipairs(self.list) do
+-- Every other point of a cloud: the coarse pass's cloud (the points are evenly spaced, so this is a resample).
+local function coarse(c)
+    if c.coarse then return c.coarse end
+    local h = { xs = {}, ys = {}, cs = {}, sn = {}, n = math.floor(c.n / 2) }
+    for i = 1, h.n do
+        local j = 2 * i - 1
+        h.xs[i], h.ys[i], h.cs[i], h.sn[i] = c.xs[j], c.ys[j], c.cs[j], c.sn[j]
+    end
+    c.coarse = h
+    return h
+end
+
+-- Best distance per label for the `keep` best labels, matching `probe` with each allowed entry's cloud (or
+-- its coarse cloud); any template worse than the last of them can't change the ranking, so its match stops early.
+local function rank(list, probe, allow, keep, matched, use_coarse)
+    local best, ranked = {}, {}
+    for _, t in ipairs(list) do
         if not allow or allow[t.label] then
             local cutoff = #ranked >= keep and best[ranked[keep]] or huge
             if best[t.label] and best[t.label] < cutoff then cutoff = best[t.label] end
-            local d = greedyMatch(cloud, t.cloud, self.matched, cutoff)
+            local d = greedyMatch(probe, use_coarse and coarse(t.cloud) or t.cloud, matched, cutoff)
             if d < cutoff or (not best[t.label] and #ranked < keep) then
                 if not best[t.label] then table.insert(ranked, t.label) end
                 if not best[t.label] or d < best[t.label] then best[t.label] = d end
@@ -254,6 +291,29 @@ function Ink:recognize(strokes, allow, keep)
             end
         end
     end
+    return best, ranked
+end
+
+-- Many templates (26 letters, several ways each) first go through a coarse pass at half the points (about a
+-- fifth of the cost); only the COARSE_KEEP labels it ranks best get the full match.
+Ink.COARSE_FROM = 30
+Ink.COARSE_KEEP = 8
+
+function Ink:recognize(strokes, allow, keep)
+    assert(strokes and #strokes > 0, "Ink:recognize needs strokes")
+    keep = keep or 4
+    allow = allow or self.labels
+    local cloud = Ink.cloud(strokes, self.n)
+    local count = 0
+    for _, t in ipairs(self.list) do
+        if not allow or allow[t.label] then count = count + 1 end
+    end
+    if count >= Ink.COARSE_FROM then
+        local _, short = rank(self.list, coarse(cloud), allow, math.max(keep, Ink.COARSE_KEEP), self.matched, true)
+        allow = {}
+        for _, label in ipairs(short) do allow[label] = true end
+    end
+    local best, ranked = rank(self.list, cloud, allow, keep, self.matched)
     local function score(label)
         if not label then return 0 end
         return math.max(0, 1 - best[label] / self.wsum / Ink.FAR)
@@ -275,7 +335,11 @@ end
 Ink.SCRIBBLE_TURNS = 3
 Ink.SCRIBBLE_LENGTH = 2.0
 
-function Ink.isScribble(strokes)
+-- turns: how many sharp reversals make a zigzag (default SCRIBBLE_TURNS); letters pass SCRIBBLE_TURNS_LETTERS,
+-- since M and W turn back three times.
+Ink.SCRIBBLE_TURNS_LETTERS = 5
+
+function Ink.isScribble(strokes, need)
     local x0, y0, x1, y1 = Ink.bounds(strokes)
     local size = math.max(x1 - x0, y1 - y0)
     if size <= 0 then return false end
@@ -301,13 +365,22 @@ function Ink.isScribble(strokes)
             end
         end
     end
-    return turns >= Ink.SCRIBBLE_TURNS
+    return turns >= (need or Ink.SCRIBBLE_TURNS)
 end
 
+local HERE = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
+
 -- The built-in digit templates (0-9, several ways each).
-function Ink.digits()
-    local dir = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
-    return dofile(dir .. "ink_digits.lua")
+function Ink.digits() return dofile(HERE .. "ink_digits.lua") end
+
+-- The built-in capital letters (A-Z, several ways each).
+function Ink.letters() return dofile(HERE .. "ink_letters.lua") end
+
+-- A label set from a string of one-character labels: Ink.set("ABC") = { A = true, B = true, C = true }.
+function Ink.set(chars)
+    local t = {}
+    for ch in chars:gmatch(".") do t[ch] = true end
+    return t
 end
 
 return Ink

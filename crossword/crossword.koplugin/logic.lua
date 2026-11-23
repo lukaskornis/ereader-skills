@@ -385,6 +385,28 @@ end
 
 -- Backspace clears the cursor cell when it holds a letter; otherwise it steps back one cell in the word and
 -- clears that. Revealed letters stay.
+-- Writing a letter straight onto cell i (Pen): it goes there, the cursor moves there and stays (the next letter
+-- is written where the pen goes), the direction kept when the cell has a word that way. "" erases. A revealed
+-- letter stays.
+function Logic.write(g, i, letter)
+    if g.done or not i or Logic.isBlock(g, i) then return {} end
+    g.cursor = i
+    if not Logic.wordAt(g, i, g.dir) then g.dir = other(g.dir) end
+    local rec = {}
+    if not g.revealed[i] and g.entry[i] ~= letter then set(g, rec, i, letter) end
+    return commit(g, rec)
+end
+
+-- Clears every cell in `cells` (a zigzag over part of a word) as one undo step; revealed letters stay.
+function Logic.erase(g, cells)
+    if g.done then return {} end
+    local rec = {}
+    for _, i in ipairs(cells) do
+        if not Logic.isBlock(g, i) and not g.revealed[i] and g.entry[i] ~= "" then set(g, rec, i, "") end
+    end
+    return commit(g, rec)
+end
+
 function Logic.backspace(g)
     if g.done then return {} end
     local i, wd = g.cursor, Logic.word(g)

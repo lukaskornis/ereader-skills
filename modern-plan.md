@@ -75,6 +75,15 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    the changed cells only; speed 1-5, Walls/Wrap, seven levels (one switch each in the menu); best per level and mode,
    games and apples as icons; golden tapes `snake/logic_test.lua` and `snake/input_emu_test.lua`; Shelf tile after
    Crossword; kit got snake and apple icons.
+14. DONE (not committed): Handwritten letters for Crossword. Kit: `paper/ink_letters.lua` (A-Z, 48 templates), the
+   recognizer got a label set (`Ink.new{ labels = Ink.set(...) }`; samples stay shared and are all saved back), each
+   point's undirected line direction in the match (D's back vs O's side), a coarse half-point pass that keeps the 8
+   best labels for the full match, and a zigzag needing 5 turns among letters (M and W turn 3 times). Synthetic: letters
+   96.0% templates / 92.8% hand-like, worst hard pair R as P 7.5%; digits rose to 98.4% / 99.0%; 1.1 ms a letter read
+   on the Mac (about 11-22 ms on the Kobo). Crossword defaults to Pen (menu Pen/Pad switch): keys go, the grid takes
+   their room; a word can be written across without pauses; zigzag erases every cell under it; hold a written cell for
+   the other readings (learnt). Cells never under 30 units (about 8 mm): a bigger grid is a window that follows the
+   current word, dashed on the sides that go on. Puzzles 10-11 (two 9x9). Golden tape `crossword/pen_emu_test.lua`.
 15. DONE: Swipe typing on the paper keyboard. Kit: `paper/swipe.lua` (SHARK2-style decoder: shape,
    location and end-key channels plus frequency, candidates by first/last key and length; personal words in
    `paper_swipe_words` rank above, learnt only from prose fields (`learn = true`), alphabetic words only; list loads in

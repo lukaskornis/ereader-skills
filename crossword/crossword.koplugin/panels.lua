@@ -112,7 +112,7 @@ function Panels.menu(page, bb, top)
     local bh = k:px(Kit.BUTTON)
     local sh = k:px(Kit.SHADOW)
     local rows = 3
-    local h = 2 * G + bh + sh + 2 * G + rows * (bh + sh + G) - G + 2 * G
+    local h = 2 * G + bh + sh + 2 * G + (bh + sh + 2 * G) + rows * (bh + sh + G) - G + 2 * G
     local x, y, w = G, top + G, W - 2 * G
     page:target({ x = 0, y = 0, w = W, h = page.dimen.h }, function() page.menu_open = false end, noop)
     page:target({ x = x, y = y, w = w, h = h }, noop, noop)
@@ -137,6 +137,12 @@ function Panels.menu(page, bb, top)
         local s = k:px(20)
         k:icon(bb, "check", mid + math.floor(tw / 2) + k:px(6), base - s + k:px(3), s)
     end
+    sy = sy + bh + sh + 2 * G
+    -- Pen (write letters on the grid) or Pad (the keys): one switch.
+    local modes = { "pen", "pad" }
+    local rects = k:switch(bb, x + G, sy, inner, bh, { { label = _("Pen") }, { label = _("Pad") } },
+        page.input_mode == "pad" and 2 or 1)
+    for n, r in ipairs(rects) do page:target(r, function() page:setInput(modes[n]) end) end
     sy = sy + bh + sh + 2 * G
     local bw = math.floor((inner - G) / 2)
     local buttons = {
@@ -166,8 +172,10 @@ function Panels.win(page, bb, top)
     local pw = W - 4 * G
     local ph = 2 * G + k:px(Kit.SIZES.title) + G + k:px(Kit.SIZES.subtitle) + 2 * G + bh + k:px(Kit.SHADOW) + 2 * G
     local px = 2 * G
-    local py = page.layout.keys_top + math.floor((H - page.layout.keys_top - ph) / 2)
-    bb:paintRect(0, page.layout.keys_top - G, W, H - page.layout.keys_top + G, WHITE)
+    -- Where the keys were (Pen: under the clue bar, over the grid's foot when there is no room).
+    local top0 = math.min(page.layout.keys_top, H - ph - 2 * G)
+    local py = top0 + math.floor((H - top0 - ph) / 2)
+    bb:paintRect(0, top0 - G, W, H - top0 + G, WHITE)
     k:box(bb, px, py, pw, ph)
     local mid = math.floor(W / 2)
     local y = py + 2 * G + k:px(Kit.SIZES.title)

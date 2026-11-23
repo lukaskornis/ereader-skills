@@ -1,7 +1,7 @@
 -- Digit templates for paper/ink.lua: { label, strokes }, each digit the common ways it is written. Drawn in a box
 -- about 60 wide and 100 tall, y down. Angles in degrees on screen: 0 right, 90 down, -90 up. Only where the ink
 -- lies matters, not stroke order or direction, so a 5 in one stroke or two is one template.
--- Letters can follow in their own file with the same shape.
+-- Letters are in ink_letters.lua, the same shape.
 
 -- Appends an elliptical arc to a flat point list.
 local function A(t, cx, cy, rx, ry, a0, a1)
