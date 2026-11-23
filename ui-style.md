@@ -19,7 +19,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 ## Look
 - Paper cuts: no rounded corners.
 - One line weight everywhere (borders, ticks, icon strokes). Inside icons and patterns, stroke width equals the gaps and padding.
-- Buttons look raised: a solid bottom shadow exactly as wide as the button. Keyboards are the exception: flat cells of one grid split by thin lines, no shadows or gaps, so every cell is all hit area.
+- Buttons come in tiers by importance: primary = raised (solid bottom shadow exactly as wide as the button); accent/secondary = flat square frame, no shadow, sized to its content and centred in its space; disabled = dotted/dithered. Icon buttons are small flat squares, not chunky raised blocks. A bare icon with no frame is not clickable (at most a tooltip on long press), except top bar indicator icons. Keyboards are the exception: flat cells of one grid split by thin lines, no shadows or gaps, so every cell is all hit area.
 - Sliders: dotted ticks inside the bar at line weight, white over the fill, every 10 or 20 %; a solid tick per state when there are few states.
 - Toggles: slide switches marked I and O.
 - Colour on a greyscale screen: patterns (blank, dots, hatch, solid), never gradients.
@@ -27,6 +27,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Icons: the usual smooth icon set (Tabler style), one size and stroke per row. Don't hand-draw angular icons. App tiles and large art may be richer, but in the same style. The Glow tile is the Tabler bulb.
 - Status icons sit on the same baseline as their numbers (battery icon bottom = number baseline).
 - Top bar on every non-fullscreen app: back chevron, app name, time, Wi-Fi, battery icon with a plain number (no %). Its icons are the same size as each other.
+- Top bar indicators (clock, Wi-Fi, battery, light) are always tappable from any app and open a card with more context and the related controls.
 
 ## Behaviour
 - Every control offers each way of using it that fits, not just a tap. Value controls (steppers, sliders, bars): tap steps once; holding − or + repeats and speeds up the longer it is held; rapid taps step bigger; dragging the bar or a button tracks the finger live and keeps tracking outside the control until the finger lifts. New components ship with these from the start.
@@ -34,10 +35,12 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Minimal: show only what matters now. Icons, with a word when needed, over text.
 - No hints about what a tap does; the control must say it.
 - A2 black and white by default; menus react at once with the smallest possible refresh.
+- Row actions (rename, delete…) appear inline in that row as small icon buttons (pencil, trash) on a long press or tap; only that row redraws, never a popup that pushes or repaints the rows below. Confirm destructive ones in the same row.
 - Long press: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotations where they fit.
 - Never frozen, never silent: every input is acknowledged. Long jobs run off the UI thread and show their state (changing icon, bar or toast). Network failures fall back to a simple substitute, get logged and shown, and never freeze or crash.
 - LED (RGB): red for errors, orange for autonomous dev traffic, faint green while charging, a periodic green blink when full, cyan for downloads, blue for sync.
 - Own shared keyboard, never KOReader's: letters (QWERTY, digits and common symbols on a long press, shown small in each key's corner) or full; big simple keys for imprecise touch, drawn as a flat grid. Long text gets the multi-line field (wraps, grows, scrolls; newline key); extra choices for the text (model, effort) sit in a foldout behind the bar's adjustments icon.
+- Prefer direct input over input chrome: draw a digit or letter straight onto a cell (handwriting recognition) instead of a key pad, so grids get the whole screen; swipe typing on the keyboard.
 - Play to e-ink's strengths: avoid real-time motion. When motion is needed, fake fluidity with style and predictive, smoothed touch. Use one-pass A2 animations: letter-by-letter text, a noise dissolve, ripples, random time offsets.
 - Content text is selectable like a book: copy, highlight, dictionary, Claude explain.
 - Themed apps are built from their own elements (Minesweeper: the game's mine is the icon and title; buttons look like cells).
