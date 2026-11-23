@@ -2,10 +2,8 @@
 -- Laid out on the paper kit's grid; widths follow the screen (kit.W units), taps repaint with the fast waveform.
 local Device = require("device")
 local Geom = require("ui/geometry")
-local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
-local time = require("ui/time")
 local Screen = Device.screen
 
 local Panel = InputContainer:extend{
@@ -20,15 +18,11 @@ local STRINGS = { { "r", "R" }, { "g", "G" }, { "w", "W" } }
 local G = 12
 local STEP = 24
 local VALUE_W = 40
--- Presses closer together than this count as a run; from the third press on a run steps by 5.
-local RUN_S = 0.7
 
 function Panel:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    self.ges_events = {
-        Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
-        Hold = { GestureRange:new{ ges = "hold", range = self.dimen } },
-    }
+    self.kit.Input.mix(self)
+    self.ges_events = self.kit.Input.events(self.dimen)
     self.page = "main"
     self.vis = self.api.readVis()
     self.api.watch(function() if not self.closed then UIManager:setDirty(self, "fast") end end)
@@ -37,17 +31,6 @@ end
 
 function Panel:target(r, tap, hold)
     table.insert(self.hits, { r = r, tap = tap, hold = hold })
-end
-
-function Panel:stepSize(id)
-    local now = time.now()
-    if self.run_id == id and now - self.run_t < time.s(RUN_S) then
-        self.run_n = self.run_n + 1
-    else
-        self.run_id, self.run_n = id, 1
-    end
-    self.run_t = now
-    return self.run_n >= 3 and 5 or 1
 end
 
 function Panel:tileX(i) return G + (i - 1) * (self.tile_w + G) end
@@ -75,10 +58,12 @@ function Panel:stepRow(bb, id, x, y, value, max, on_set, paint_bar)
     if paint_bar then paint_bar(bar_x, bar_w) else k:bar(bb, k:px(bar_x), k:px(y), k:px(bar_w), value / max, 10) end
     if not paint_bar then k:text(bb, tostring(value), "subtitle", k:px(k.W - G - STEP - G), k:px(y + 20), "end") end
     local function set(v) on_set(math.max(0, math.min(max, v))) end
-    self:target(minus, function() set(value - self:stepSize(id .. "-")) end)
-    self:target(plus, function() set(value + self:stepSize(id .. "+")) end)
     local bar = { x = k:px(bar_x), y = k:px(y - 4), w = k:px(bar_w), h = k:px(STEP + 8) }
-    self:target(bar, function(px) set(math.floor((px - bar.x) / bar.w * max + 0.5)) end)
+    local area = { x = 0, y = k:px(y - 8), w = k.w, h = k:px(STEP + 34) }
+    local function drag(px) set(math.floor((px - bar.x) / bar.w * max + 0.5)) end
+    table.insert(self.hits, { id = id .. "-", r = minus, area = area, drag = drag, step = function(n) set(value - n) end })
+    table.insert(self.hits, { id = id .. "+", r = plus, area = area, drag = drag, step = function(n) set(value + n) end })
+    table.insert(self.hits, { id = id, r = bar, area = area, drag = drag })
 end
 
 function Panel:paintMain(bb)
@@ -206,35 +191,12 @@ function Panel:back()
     UIManager:close(self, "ui")
 end
 
-function Panel:find(ges, kind)
-    local x, y = ges.pos.x, ges.pos.y
-    for i = #self.hits, 1, -1 do
-        local h = self.hits[i]
-        if h[kind] and self.kit.hit(h.r, x, y) then return h, x end
-    end
-end
-
-function Panel:onTap(_, ges)
-    local h, x = self:find(ges, "tap")
-    if not h then return true end
-    h.tap(x)
-    if not self.closed then UIManager:setDirty(self, "fast") end
-    return true
-end
-
-function Panel:onHold(_, ges)
-    local h, x = self:find(ges, "hold")
-    if not h then return true end
-    h.hold(x)
-    UIManager:setDirty(self, "fast")
-    return true
-end
-
 function Panel:onShow()
     UIManager:setDirty(self, "ui")
 end
 
 function Panel:onCloseWidget()
+    self:inputStop()
     self.api.watch(nil)
     self.api.endPreview()
 end

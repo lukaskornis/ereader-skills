@@ -6,11 +6,14 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Font = require("ui/font")
+local GestureRange = require("ui/gesturerange")
 local IconWidget = require("ui/widget/iconwidget")
 local NetworkMgr = require("ui/network/manager")
 local RenderText = require("ui/rendertext")
+local UIManager = require("ui/uimanager")
 local Screen = Device.screen
 local datetime = require("datetime")
+local time = require("ui/time")
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -152,13 +155,15 @@ function Kit:topBar(bb, title)
     bb:paintRect(0, 0, self.w, h, WHITE)
     local base = self:px(31)
     local iy = base - ic + self:px(3)
+    -- The battery body ends 17/24 down its box, so that line sits on the number's baseline.
+    local by = base - math.floor(ic * 17 / 24 + 0.5)
     self:icon(bb, "chevron-left", G, iy, ic)
     self:text(bb, title, "title", G + ic + self:px(8), base)
     local pd = Device:getPowerDevice()
     local capacity = pd:getCapacity()
     local x = self.w - G - self:text(bb, tostring(capacity), "normal", self.w - G, base, "end")
     x = x - self:px(4) - ic
-    self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, iy, ic)
+    self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, by, ic)
     x = x - self:px(8) - ic
     self:icon(bb, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", x, iy, ic)
     local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
@@ -201,6 +206,155 @@ end
 
 function Kit.hit(r, x, y)
     return r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
+end
+
+-- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, area, tap, hold, step, drag }.
+-- step(n) moves a value by n: a tap steps once, rapid taps step bigger, a hold repeats faster and faster.
+-- drag(x) sets a value from the finger: it starts on touch and follows the finger, even off the control, until it lifts.
+-- area is the rect refreshed while stepping or dragging; without it the whole widget refreshes.
+local FAST_TAP_S = 0.4
+local REPEAT_FIRST_S, REPEAT_MIN_S, REPEAT_SPEEDUP = 0.4, 0.05, 0.8
+local DRAG_S = 0.05
+
+Kit.Input = {}
+
+function Kit.Input.events(range)
+    local events = {}
+    for name, ges in pairs{ Tap = "tap", Hold = "hold", Touch = "touch", Pan = "pan", HoldPan = "hold_pan",
+            PanRelease = "pan_release", HoldRelease = "hold_release", Swipe = "swipe" } do
+        events[name] = { GestureRange:new{ ges = ges, range = range } }
+    end
+    return events
+end
+
+function Kit.Input.mix(widget)
+    for k, v in pairs(Kit.Input) do
+        if k:sub(1, 2) == "on" or k:sub(1, 5) == "input" then widget[k] = v end
+    end
+end
+
+function Kit.Input:inputFind(x, y, kind)
+    for i = #self.hits, 1, -1 do
+        local h = self.hits[i]
+        if h[kind] and Kit.hit(h.r, x, y) then return h end
+    end
+end
+
+function Kit.Input:inputById(id)
+    for _, h in ipairs(self.hits) do
+        if h.id == id then return h end
+    end
+end
+
+function Kit.Input:inputRefresh(h)
+    if self.closed then return end
+    local area = h and h.area
+    if area then
+        UIManager:setDirty(self, function() return "fast", area end)
+    else
+        UIManager:setDirty(self, "fast")
+    end
+end
+
+-- Hits are rebuilt on each paint, so repeats look their control up again by id to step from the fresh value.
+function Kit.Input:inputStep(id, n)
+    local h = self:inputById(id)
+    if not h then return end
+    h.step(n)
+    self:inputRefresh(h)
+end
+
+function Kit.Input:inputStop()
+    if self.input_repeat then UIManager:unschedule(self.input_repeat) end
+    if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
+    self.input_repeat, self.input_drag = nil, nil
+end
+
+function Kit.Input:onTouch(_, ges)
+    self:inputStop()
+    local h = self:inputFind(ges.pos.x, ges.pos.y, "drag")
+    if not h or h.step then return false end
+    self.input_drag = h.id
+    h.drag(ges.pos.x)
+    self:inputRefresh(h)
+    return true
+end
+
+-- Light writes cost a few ms each, so a drag applies its latest position at most every DRAG_S.
+function Kit.Input:inputDragTo(x)
+    self.input_x = x
+    if self.input_flush then return end
+    self.input_flush = function()
+        self.input_flush = nil
+        local h = self:inputById(self.input_drag)
+        if not h then return end
+        h.drag(self.input_x)
+        self:inputRefresh(h)
+    end
+    UIManager:scheduleIn(DRAG_S, self.input_flush)
+end
+
+function Kit.Input:onPan(_, ges)
+    if not self.input_drag then
+        local start = ges.start_pos or ges.pos
+        local h = self:inputFind(start.x, start.y, "drag")
+        if not h then return false end
+        if self.input_repeat then UIManager:unschedule(self.input_repeat); self.input_repeat = nil end
+        self.input_drag = h.id
+    end
+    self:inputDragTo(ges.pos.x)
+    return true
+end
+Kit.Input.onHoldPan = Kit.Input.onPan
+
+function Kit.Input:onRelease(x)
+    local dragging = self.input_drag
+    if dragging and x then self.input_x = x end
+    self:inputStop()
+    return dragging ~= nil
+end
+function Kit.Input:onPanRelease(_, ges) return self:onRelease(ges.pos.x) end
+function Kit.Input:onHoldRelease(_, ges) return self:onRelease(ges.pos.x) or true end
+function Kit.Input:onSwipe(_, ges) return self:onRelease(ges.end_pos and ges.end_pos.x) end
+
+function Kit.Input:onTap(_, ges)
+    self:inputStop()
+    local x, y = ges.pos.x, ges.pos.y
+    local h = self:inputFind(x, y, "step") or self:inputFind(x, y, "tap")
+    if not h then return true end
+    if h.step then
+        local now = time.now()
+        if self.tap_id == h.id and now - self.tap_t < time.s(FAST_TAP_S) then
+            self.tap_n = self.tap_n + 1
+        else
+            self.tap_id, self.tap_n = h.id, 1
+        end
+        self.tap_t = now
+        self:inputStep(h.id, self.tap_n >= 6 and 10 or (self.tap_n >= 3 and 5 or 1))
+        return true
+    end
+    h.tap(x)
+    self:inputRefresh()
+    return true
+end
+
+function Kit.Input:onHold(_, ges)
+    local x, y = ges.pos.x, ges.pos.y
+    local h = self:inputFind(x, y, "step") or self:inputFind(x, y, "hold")
+    if not h then return true end
+    if not h.step then
+        h.hold(x)
+        self:inputRefresh()
+        return true
+    end
+    local id, interval = h.id, REPEAT_FIRST_S
+    self.input_repeat = function()
+        self:inputStep(id, 1)
+        interval = math.max(REPEAT_MIN_S, interval * REPEAT_SPEEDUP)
+        UIManager:scheduleIn(interval, self.input_repeat)
+    end
+    self.input_repeat()
+    return true
 end
 
 Kit.BLACK, Kit.WHITE = BLACK, WHITE
