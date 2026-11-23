@@ -19,6 +19,7 @@ Test plugins on the Mac first; the Kobo is only for the final manual check. `emu
 | `emu reload NAME` | Copy the repo's plugins in again and hot-reload plugin NAME with `reload.lua`. No push step |
 | `emu tap X Y` | Tap in full-res pixels (screenshot pixels times the scale), sent as a KOReader gesture event |
 | `emu panel on\|shot [OUT]\|residue\|off` | Simulated e-ink panel: shows trails and ghosts screenshots can't (`panel.md`) |
+| `emu test [NAME]` | Reload and run every `*_emu_test.lua` (or NAME's); one line each, fails unless all PASS |
 | `emu log [N]` | Tail of KOReader's stdout log (`emu.log` in the data folder) |
 | `emu show`, `emu hide` | Show the window to look or click by hand, hide it again |
 

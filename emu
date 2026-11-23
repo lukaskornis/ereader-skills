@@ -155,6 +155,20 @@ cmd_panel() {
     esac
 }
 
+# Runs every */*_emu_test.lua (or those under NAME/) after reloading its plugin; fails if any line isn't PASS.
+cmd_test() {
+    fail=0
+    for t in "$HERE"/${1:-*}/*_emu_test.lua; do
+        [ -f "$t" ] || die "no emu tests for ${1:-any plugin}"
+        name="$(basename "$(dirname "$t")")"
+        cmd_reload "$name" >/dev/null
+        r="$(eval_lua "$(cat "$t")" | head -1)"
+        echo "$name/$(basename "$t" .lua): $r"
+        case "$r" in PASS*) ;; *) fail=1 ;; esac
+    done
+    return $fail
+}
+
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -168,8 +182,9 @@ case "$cmd" in
     replay) cmd_replay "$@" ;;
     open) cmd_open "$@" ;;
     panel) cmd_panel "$@" ;;
+    test) cmd_test "$@" ;;
     log) tail -n "${1:-40}" "$LOG" ;;
     show) eval_lua 'EMU.show(); return "shown"' ;;
     hide) eval_lua 'EMU.hide(); return "hidden"' ;;
-    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|panel on|shot|residue|off|log [N]|show|hide" ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|panel on|shot|residue|off|test [NAME]|log [N]|show|hide" ;;
 esac
