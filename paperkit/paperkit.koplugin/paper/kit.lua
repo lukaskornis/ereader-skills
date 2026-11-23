@@ -235,7 +235,8 @@ end
 -- for a foldout menu (settings), returned as rects.menu. The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
 -- { back, wifi, battery, actions = { [i] = rect } }; each covers at least the touch size.
 function Kit:topBar(bb, title, actions, opts)
-    local G, ic = self:px(Kit.G), self:px(20)
+    -- One gap between every item, a smaller one between an icon and its own number.
+    local G, ic, gap, pair = self:px(Kit.G), self:px(20), self:px(14), self:px(4)
     local h = self:px(Kit.TOPBAR)
     bb:paintRect(0, 0, self.w, h, WHITE)
     local base = self:px(31)
@@ -257,24 +258,24 @@ function Kit:topBar(bb, title, actions, opts)
     if opts and opts.menu then
         right = right - ic
         self:icon(bb, opts.menu, right, iy, ic)
-        menu = { x = right - self:px(8), y = 0, w = self.w - right + self:px(8), h = h }
-        right = right - self:px(Kit.G)
+        menu = { x = right - math.floor(gap / 2), y = 0, w = self.w - right + math.floor(gap / 2), h = h }
+        right = right - gap
     end
     local x = right - self:text(bb, tostring(capacity), "normal", right, base, "end")
-    x = x - self:px(4) - ic
+    x = x - pair - ic
     self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, by, ic)
     local rects = { battery = { x = x - self:px(2), y = 0, w = right - x + self:px(2), h = h }, menu = menu, actions = {} }
-    x = x - self:px(8) - ic
+    x = x - gap - ic
     self:icon(bb, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", x, iy, ic)
-    rects.wifi = { x = x - self:px(10), y = 0, w = ic + self:px(16), h = h }
+    rects.wifi = { x = x - math.floor(gap / 2), y = 0, w = ic + gap, h = h }
     if Clock.trusted() then
         local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
-        x = x - self:px(8) - self:text(bb, clock, "normal", x - self:px(8), base, "end")
+        x = x - gap - self:text(bb, clock, "normal", x - gap, base, "end")
     end
     for i, name in ipairs(actions or {}) do
-        x = x - self:px(Kit.G + 4) - ic
+        x = x - gap - ic
         self:icon(bb, name, x, iy, ic)
-        rects.actions[i] = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }
+        rects.actions[i] = { x = x - math.floor(gap / 2), y = 0, w = ic + gap, h = h }
     end
     -- The title takes the room left of the right-hand items, cut with an ellipsis when long.
     local room = x - self:px(Kit.G) - title_x - title_w
