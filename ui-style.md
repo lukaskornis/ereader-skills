@@ -27,6 +27,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 
 ## Behaviour
 - Every control offers each way of using it that fits, not just a tap. Value controls (steppers, sliders, bars): tap steps once; holding − or + repeats and speeds up the longer it is held; rapid taps step bigger; dragging the bar or a button tracks the finger live and keeps tracking outside the control until the finger lifts. New components ship with these from the start.
+- Every tap target is at least 36 units (about 9 mm); a smaller visual gets a bigger invisible hit area around it.
 - Minimal: show only what matters now. Icons, with a word when needed, over text.
 - No hints about what a tap does; the control must say it.
 - A2 black and white by default; menus react at once with the smallest possible refresh.

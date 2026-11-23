@@ -29,6 +29,8 @@ Kit.STEP = 24
 Kit.BAR_H = 24
 Kit.SHADOW = 4
 Kit.TOPBAR = 46
+-- Smallest tap target, about 9 mm; smaller visuals get a bigger invisible hit area.
+Kit.TOUCH = 36
 -- The four text sizes every app shares.
 Kit.SIZES = { title = 22, subtitle = 16, normal = 14, small = 11 }
 
@@ -205,15 +207,22 @@ function Kit:segments(bb, x, y, w, h, band_h, items, chosen)
     return rects
 end
 
+function Kit.grow(r, min)
+    local w, h = math.max(r.w, min), math.max(r.h, min)
+    return { x = r.x - math.floor((w - r.w) / 2), y = r.y - math.floor((h - r.h) / 2), w = w, h = h }
+end
+
 function Kit.hit(r, x, y)
     return r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
 end
 
--- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, area, tap, hold, step, drag }.
+-- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, mark, value_r, tap, hold, step, drag }.
 -- step(n) moves a value by n: a tap steps once, rapid taps step bigger, a hold repeats faster and faster.
 -- drag(x) sets a value from the finger: it starts on touch and follows the finger, even off the control, until it lifts.
--- area is the rect refreshed while stepping or dragging; without it the whole widget refreshes.
+-- mark is the rect of the part that moves with the value, value_r the printed value; with mark, moves refresh
+-- only those strips (see inputRefresh), without it the whole widget refreshes.
 local FAST_TAP_S = 0.4
+local CLEAN_S = 0.2
 local REPEAT_FIRST_S, REPEAT_MIN_S, REPEAT_SPEEDUP = 0.4, 0.05, 0.8
 
 Kit.Input = {}
@@ -227,16 +236,23 @@ function Kit.Input.events(range)
     return events
 end
 
-function Kit.Input.mix(widget)
+function Kit.Input.mix(widget, kit)
+    widget.input_min = kit:px(Kit.TOUCH)
     for k, v in pairs(Kit.Input) do
         if k:sub(1, 2) == "on" or k:sub(1, 5) == "input" then widget[k] = v end
     end
 end
 
+-- Exact hits first; then targets smaller than the minimum touch size count as grown to it, around their centre.
 function Kit.Input:inputFind(x, y, kind)
     for i = #self.hits, 1, -1 do
         local h = self.hits[i]
         if h[kind] and Kit.hit(h.r, x, y) then return h end
+    end
+    local min = self.input_min or 0
+    for i = #self.hits, 1, -1 do
+        local h = self.hits[i]
+        if h[kind] and Kit.hit(Kit.grow(h.r, min), x, y) then return h end
     end
 end
 
@@ -246,20 +262,42 @@ function Kit.Input:inputById(id)
     end
 end
 
--- Moving controls skip the UI manager, as Paint does: the widget repaints straight into the screen and only
--- the control's area refreshes with A2, the fastest waveform.
+local function union(a, b)
+    if not a then return b end
+    if not b then return a end
+    local x, y = math.min(a.x, b.x), math.min(a.y, b.y)
+    return { x = x, y = y, w = math.max(a.x + a.w, b.x + b.w) - x, h = math.max(a.y + a.h, b.y + b.h) - y }
+end
+
+-- Moving controls skip the UI manager, as Paint does: the widget repaints straight into the screen and only the
+-- strip that changed (the control's mark before and after, and its value) refreshes with A2, the fastest
+-- waveform. A2 leaves ghosts that only a flash clears, so the swept strip flashes once when the finger pauses
+-- or lifts; the rest of the control, buttons included, is never refreshed while it moves.
 function Kit.Input:inputRefresh(h)
     if self.closed then return end
-    local area = h and h.area
-    if not area then
+    if not (h and h.mark) then
         UIManager:setDirty(self, "fast")
         return
     end
+    local old = h.mark
     self:paintTo(Screen.bb, 0, 0)
-    Screen:refreshA2(area.x, area.y, area.w, area.h)
+    local now = self:inputById(h.id) or h
+    local strip = union(old, now.mark)
+    Screen:refreshA2(strip.x, strip.y, strip.w, strip.h)
+    if now.value_r then Screen:refreshA2(now.value_r.x, now.value_r.y, now.value_r.w, now.value_r.h) end
+    self.input_swept = union(union(self.input_swept, strip), now.value_r)
+    if self.input_clean then UIManager:unschedule(self.input_clean) end
+    self.input_clean = function() self:inputClean() end
+    UIManager:scheduleIn(CLEAN_S, self.input_clean)
 end
 
--- Hits are rebuilt on each paint, so repeats look their control up again by id to step from the fresh value.
+function Kit.Input:inputClean()
+    if self.input_clean then UIManager:unschedule(self.input_clean) end
+    local r = self.input_swept
+    self.input_clean, self.input_swept = nil, nil
+    if r and not self.closed then UIManager:setDirty(self, function() return "flashui", Geom:new(r) end) end
+end
+
 function Kit.Input:inputBusy() return self.input_drag ~= nil or self.input_repeat ~= nil end
 
 function Kit.Input:inputStep(id, n)
@@ -269,15 +307,11 @@ function Kit.Input:inputStep(id, n)
     self:inputRefresh(h)
 end
 
--- A2 leaves ghosts of every position it passed, and a partial refresh only drives changed pixels, so the
--- control gets one flashing refresh at lift.
 function Kit.Input:inputStop()
-    local id = self.input_drag or self.input_repeat_id
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
     self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
-    local h = id and not self.closed and self:inputById(id)
-    if h and h.area then UIManager:setDirty(self, function() return "flashui", Geom:new(h.area) end) end
+    self:inputClean()
 end
 
 function Kit.Input:onTouch(_, ges)
