@@ -37,7 +37,7 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    icons, Glow-style tiles/bottom nav (raised paper buttons, no rounded corners). Shelf is 1456-line shelfwidget.
 3. DONE: Minesweeper on paperkit (themed: mine icon/title; buttons like cells; stat icons). Emu screenshot showed its
    home screen broken at 300 dpi (labels overlapping) — fix by kit units.
-4. Word search on paperkit (same overlap breakage in emu).
+4. DONE: Word search on paperkit (mark icon, stat row, Continue button, kit toggles, size tiles, tile SOLVED card).
 5. Books on paperkit (has its own kit.lua — retire it). `emu open books` errors: main.lua:41 self nil (open is a
    method; call with instance).
 6. Typewriter, Claude chat lists/dialogs, Sleep quote settings on paperkit where they have screens.

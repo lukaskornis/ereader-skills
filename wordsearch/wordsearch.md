@@ -3,35 +3,34 @@
 KOReader plugin: English word search puzzles. Tools menu > Word search.
 
 ## Use
-- Home: tile logo (WORD crossed by a hand-drawn line), all-time count of unique words found, Continue (thumbnail, theme, size, one square per word), New puzzle as four plain size buttons, three switches.
+- One paper-kit `Page` (`paperkit/paperkit.md`): the live top bar with the word search mark; in a game its title is the theme, found/total (when Show progress is on) and "+N" bonus words. Back goes home from a board, closes from home.
+- Home: stat row (words found, puzzles solved, themes complete of 12), Continue (theme, size, found of total), three switches, then the four sizes as raised tiles (that board's dot grid with one word filled, name and size on a paper label).
 - Sizes: Small 8×8 with 6 words, Medium 11×11 with 10, Big 14×14 with 15, Huge 18×18 with 22.
-- Switches: Diagonal words (new boards place words on all eight lines, else the four straight ones, backwards included), Show progress (a row of hollow squares under the theme that fill as words are found), Hide word list (the list then shows only found words).
+- Switches: Diagonal words (new boards place words on all eight lines, else the four straight ones, backwards included), Show progress (found/total in the bar title), Hide word list (the list then shows only found words).
 - Easy first: the shortest 40% of a board's words read left to right or top to bottom; the rest go backwards or (when on) diagonal, falling back to any direction only when a crowded board has no room.
 - Decoys: 3 to 6 starts of listed words (3 to 5 letters, never the whole word) sit in free lines. No listed word ever reads twice: placements, decoys and filler that would spell a second copy are undone or re-rolled.
-- Bonus words: 2 theme words hidden on every board but not listed. A stroke snaps to them like a listed word and they get the same line; the header shows "Bonus +N" top right and the win panel "Bonus N of 2". They never count toward solving.
-- Theme collections: every word found, listed or bonus, is collected under its theme. The win panel shows "<Theme> N of 35"; home shows "Themes complete N of 12" once any word is collected.
-- Header: back chevron top left, theme, progress squares.
+- Bonus words: 2 theme words hidden on every board but not listed. A stroke snaps to them like a listed word and they get the same line; the bar title shows "+N" and the win card "Bonus N of 2". They never count toward solving.
+- Theme collections: every word found, listed or bonus, is collected under its theme. The win card shows "<Theme> N of 35"; home's star stat counts themes complete.
 - Draw across a word: a pencil line follows the finger. On release the trail vanishes and the stroke snaps to the unfound word whose ends best match it, either way round, forgiving max(1.6, 0.3 × length) cells in total end error.
-- A find gets a thin black line (radius 4% of a cell, letters stay readable) through its letters shaped like the drawn stroke: the stroke is fitted onto the word (`Logic.fitStroke`), its wobble scaled down only as far as needed to stay within 0.22 cells. In the list the word keeps its font and gets a hand-drawn strike, each a different wobble. All found: confetti, SOLVED tiles, time, stars (under 20 s a word 3, under 40 s 2).
-- No greys anywhere (owner's call, 2026-11-18): every frame is thresholded to pure black and white, so A2 shows it exactly and nothing needs a flash.
-- Menu goes back home. Closing (✕ on home, or KOReader exit through FlushSettings) saves the board.
+- A find gets a thin black line (radius 4% of a cell, letters stay readable) through its letters shaped like the drawn stroke: the stroke is fitted onto the word (`Logic.fitStroke`), its wobble scaled down only as far as needed to stay within 0.22 cells. In the list the word keeps its font and gets a hand-drawn strike, each a different wobble. All found: paper confetti and a card with SOLVED in square letter tiles, stars (under 20 s a word 3, under 40 s 2), time, theme and bonus counts, Play again and Menu.
+- Menu goes back home. Closing (back on home, or KOReader exit through FlushSettings) saves the board.
 
 ## Files
 - `logic.lua`: rules with no KOReader dependency: seeded board generation, snapping, preview line. Mac check: `luajit wordsearch/logic_test.lua` (invariants over 2400 boards, easy share, each word reads exactly once, determinism, snapping).
 - `words.lua`: 12 themes of 35 words; each must fill a Huge board (22 words of 12 letters or fewer).
-- `main.lua`: one full-screen widget painting itself with Blitbuffer; tap targets are collected while painting.
+- `main.lua`: `WordsPage` on paperkit's `Page`; kit text and parts in kit units, so it lays out the same at any dpi. Strokes take touch, pan, release and swipe from the kit's input mixin while a board is open.
 
 ## State
 - `wordsearch_game` in `G_reader_settings`: plain table (size, n, theme, letters, words with ends and found flags, bonus (same shape, missing in saves from before bonus words), elapsed seconds, done, seed). Saved after every find with a flush, on Menu and on close.
 - `wordsearch_diagonals`, `wordsearch_show_left`: switches, default on. `wordsearch_hide_words`: default off.
 - A found word stores `path`: flat t, d pairs (along, across the word, in cells), up to 24 points.
+- `wordsearch_solved`: puzzles solved (counted from this version on).
 - `wordsearch_seen` (set of words) and `wordsearch_seen_count`: unique words found across all games.
 - `wordsearch_themes`: { [theme name] = set of words found }. Missing means nothing collected yet; not seeded from `wordsearch_seen`, which has no theme info.
 
 ## Refresh and latency
-- The page is rendered into an off-screen BB8 frame, then only the part shown is thresholded (< 0xA0 black) and copied to the screen.
-- Pencil: each pan segment is painted straight into `Screen.bb` (row-filled stroke, radius `PEN`) and its box refreshed with A2, one refresh per input batch (`nextTick`).
-- Release: frame re-rendered (84 ms for Huge on the Aura One), then the trail plus word box, the word list and the header are copied and refreshed with DU (A2 left a grey ghost of a missed trail). A new touch or a tap first wipes any trail whose gesture never sent a release. No UIManager repaint, no flash. Mode changes, the win panel and the first show use "ui" (no flash).
+- Pencil: each pan segment is painted straight into `Screen.bb` (row-filled stroke) and its box sent through the kit's `inputSend` as A2, one per input batch, so it never overlaps a live refresh.
+- Release, tap, mode change: the kit repaints and refreshes only the pixels that changed (trail gone, word line, list strike, bar count); greys get the UI waveform, a page change one UI or flash refresh.
 - Markers are filled row by row (`capsule`). paintCircle is per pixel: one board took 3.8 s with chained circles.
 
 ## Dev

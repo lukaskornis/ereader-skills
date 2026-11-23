@@ -5,12 +5,14 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 
 ## Parts
 - `paper/kit.lua`: `Kit.new(icon_dir)` — units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), the four
-  text sizes, icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (bottom nav; on =
+  text sizes (a number in place of a role is a pixel size, for content scaled by its own layout such as board letters), icons (`iconFile(name)` for KOReader widgets), box, raised button, text button (`button`: label, optional small line, on = inverted), icon button (bottom nav; on =
   inverted), app tile (icon over a label), patterns, ticked bar, stepper button, toggle, segments, the top bar, and
   `Kit.Input` (taps and holds get x and y, steps, drags; repaints refresh only changed pixels, A2 for black and white).
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
   `onAction(i)` gets the bar's action taps. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
+  `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
+  strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing
   with bookdrop.cc's `Date`, which Shelf runs once Wi-Fi is up). The top bar hides the clock while it can't be.
 - `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.

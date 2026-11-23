@@ -53,10 +53,12 @@ end
 
 function Kit:px(units) return math.floor(units * self.u + 0.5) end
 
+-- role: one of SIZES, or a size in pixels for content that scales with its own layout (board letters).
 function Kit:face(role)
     local f = self.faces[role]
     if not f then
-        f = Font:getFace("NotoSerif-Bold.ttf", self:px(Kit.SIZES[role]) / self.font_scale)
+        local px = type(role) == "number" and role or self:px(Kit.SIZES[role])
+        f = Font:getFace("NotoSerif-Bold.ttf", px / self.font_scale)
         self.faces[role] = f
     end
     return f
