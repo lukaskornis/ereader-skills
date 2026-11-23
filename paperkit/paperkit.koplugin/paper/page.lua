@@ -47,6 +47,33 @@ function Page:paintTo(bb, x, y)
     self:paintBody(bb, k:px(Kit.TOPBAR))
 end
 
+-- An action menu over the page (a hold's more options, a confirm): a raised panel G in from the sides, its top at y,
+-- with a title line and one row of text buttons { {label, fn} }. Paint it last; a tap outside calls on_outside.
+-- Returns the panel's height, so a caller can place it above a row instead (actionsHeight first).
+function Page:actionsHeight()
+    local k = self.kit
+    return 2 * k:px(Kit.G) + 2 * k:px(Kit.BUTTON) + k:px(Kit.SHADOW)
+end
+
+function Page:paintActions(bb, y, title, buttons, on_outside)
+    local k = self.kit
+    local G, bh, W = k:px(Kit.G), k:px(Kit.BUTTON), self.dimen.w
+    local x, w, h = G, W - 2 * G, self:actionsHeight()
+    local noop = function() end
+    self:target({ x = 0, y = 0, w = W, h = self.dimen.h }, on_outside, noop)
+    self:target({ x = x, y = y, w = w, h = h }, noop, noop)
+    bb:paintRect(0, y - G, W, h + 2 * G, Kit.WHITE)
+    k:raised(bb, x, y, w, h)
+    local inner = w - 2 * G
+    k:text(bb, k:fit(title, "subtitle", inner), "subtitle", x + G, y + G + math.floor(bh / 2 + k:px(Kit.SIZES.subtitle * 0.35)))
+    local n = #buttons
+    local bw = math.floor((inner - (n - 1) * G) / n)
+    for i, b in ipairs(buttons) do
+        self:target(k:button(bb, x + G + (i - 1) * (bw + G), y + G + bh, bw, bh, b[1]), b[2])
+    end
+    return h
+end
+
 function Page:onBack() self:close() end
 function Page:onAction(i) end
 function Page:onMenu() end

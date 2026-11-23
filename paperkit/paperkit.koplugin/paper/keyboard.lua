@@ -3,7 +3,8 @@
 -- onCancel() } shows it: the top bar (back = cancel), the field, and big raised keys at the bottom (numbers line,
 -- QWERTY with shift, symbols). multiline: the field wraps words, grows to the lines that fit, then scrolls, and the
 -- bottom row gets a newline key. choices: rows of options ({ key, label, options = { {id, text} }, value }) in a
--- foldout behind the bar's adjustments icon; onSubmit gets the picked ids as { [key] = id }.
+-- foldout over the keys behind the bar's adjustments icon or the picks line above the keys; onSubmit gets the
+-- picked ids as { [key] = id }.
 -- Each tap repaints through Kit.Input, so only the changed key labels and field pixels refresh, in A2 where black
 -- and white. Layouts and editing live in paper/keys.lua.
 local UIManager = require("ui/uimanager")
@@ -67,22 +68,41 @@ function Keyboard:paintBody(bb, top)
     local k = self.kit
     local G = k:px(Kit.G)
     local field_h = k:px(Kit.BUTTON)
+    -- With choices, a line right above the keys shows the picks ("Opus · High · Short"); a tap on it opens them.
+    local pick_h = self.choices and k:px(Kit.TOUCH) - G or 0
+    local keys_top
     if self.multiline then
         -- Keys keep one place while the field grows: room for at least three lines decides their size once.
         local lh = k:lineHeight(LINE_ROLE)
         local pad = math.floor((field_h - lh) / 2)
         local rows = #self.keys:rows()
-        local room = self.dimen.h - G - (top + G) - G - (3 * lh + 2 * pad)
+        local room = self.dimen.h - G - (top + G) - G - pick_h - (3 * lh + 2 * pad)
         local pitch = math.min(k:px(60), math.floor(room / rows))
-        local keys_top = self.dimen.h - G - rows * pitch
-        local fit = math.max(1, math.floor((keys_top - G - (top + G) - 2 * pad) / lh))
+        keys_top = self.dimen.h - G - rows * pitch
+        local fit = math.max(1, math.floor((keys_top - pick_h - G - (top + G) - 2 * pad) / lh))
         self:paintLines(bb, G, top + G, self.dimen.w - 2 * G, pad, lh, fit)
         self:paintKeys(bb, keys_top)
     else
         self:paintField(bb, G, top + G, self.dimen.w - 2 * G, field_h)
-        self:paintKeys(bb, top + G + field_h + G)
+        keys_top = self:paintKeys(bb, top + G + field_h + G + pick_h)
     end
-    if self.choices_open then self:paintChoices(bb, top) end
+    if self.choices then self:paintPicks(bb, keys_top, pick_h) end
+    if self.choices_open then self:paintChoices(bb, keys_top) end
+end
+
+-- The picks on one line over the keys, in fixed place so a change repaints only this line.
+function Keyboard:paintPicks(bb, keys_top, h)
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local parts = {}
+    for _, c in ipairs(self.choices) do
+        for _, o in ipairs(c.options) do
+            if o.id == self.picked[c.key] then table.insert(parts, o.text) end
+        end
+    end
+    local base = keys_top - k:px(8)
+    k:text(bb, k:fit(table.concat(parts, " · "), "normal", self.dimen.w - 2 * G), "normal", G, base)
+    self:target({ x = 0, y = keys_top - h - G, w = self.dimen.w, h = h + G }, function() self:onMenu() end)
 end
 
 -- Word widths, cached: wrapping measures every word on every key.
@@ -150,18 +170,19 @@ function Keyboard:swipeLines(ges)
     return true
 end
 
--- The choices foldout under the bar: a label and a row of buttons per choice, the picked one inverted. It stays
--- open while picking; a tap outside closes it.
-function Keyboard:paintChoices(bb, top)
+-- The choices foldout over the keys, so the text stays in view: a label and a row of buttons per choice, the
+-- picked one inverted. It stays open while picking; a tap outside closes it.
+function Keyboard:paintChoices(bb, keys_top)
     local k = self.kit
-    local G, bh, W = k:px(Kit.G), k:px(Kit.BUTTON), self.dimen.w
+    local G, bh, W, H = k:px(Kit.G), k:px(Kit.BUTTON), self.dimen.w, self.dimen.h
     local row = bh + k:px(Kit.SHADOW) + G
-    local x, y, w = G, top + G, W - 2 * G
+    local x, w = G, W - 2 * G
     local h = #self.choices * row + G
+    local y = keys_top
     local noop = function() end
-    self:target({ x = 0, y = 0, w = W, h = self.dimen.h }, function() self.choices_open = false end, noop)
+    self:target({ x = 0, y = 0, w = W, h = H }, function() self.choices_open = false end, noop)
     self:target({ x = x, y = y, w = w, h = h }, noop, noop)
-    bb:paintRect(x - G, y - G, w + 2 * G, h + 2 * G, Kit.WHITE)
+    bb:paintRect(0, keys_top, W, H - keys_top, Kit.WHITE)
     k:raised(bb, x, y, w, h)
     local x0 = x + G + k:px(72)
     for i, c in ipairs(self.choices) do
@@ -174,6 +195,9 @@ function Keyboard:paintChoices(bb, top)
             self:target(r, function() self.picked[c.key] = o.id end)
         end
     end
+    -- The picks line stays live above the panel; a tap on it closes, like the bar's icon.
+    local pick_h = k:px(Kit.TOUCH) - G
+    self:target({ x = 0, y = keys_top - pick_h - G, w = W, h = pick_h + G }, function() self.choices_open = false end)
 end
 
 -- The field shows the part of the text around the cursor that fits; a tap puts the cursor at the nearest gap.
@@ -250,6 +274,7 @@ function Keyboard:paintKeys(bb, top)
         y = y + pitch
     end
     bb:paintBorder(G, y0, W - 2 * G, #rows * pitch, line, Kit.BLACK)
+    return y0
 end
 
 -- One flat cell: its label or icon centred, a letter's hold alternate small in the top right; shift on inverts it.

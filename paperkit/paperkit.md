@@ -10,7 +10,8 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   `Kit.Input` (taps and holds get x and y, steps, drags; repaints refresh only changed pixels, A2 for black and white).
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
-  `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
+  `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap.
+  `paintActions(bb, y, title, { {label, fn} }, on_outside)` paints an action menu (a hold's more options, or a confirm in the same panel): a raised panel G in from the sides with a title line and one row of text buttons; paint it last, a tap outside calls `on_outside`; `actionsHeight()` to place it above a row (Claude chat's chats list). Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
 - `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, layer, allow_empty, multiline, choices,
@@ -26,9 +27,10 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   keys (the keys keep one place, sized once to leave room for three lines), then scrolls to keep the cursor's line
   in view; a tap moves the cursor to the nearest gap on the tapped line, an up or down swipe on the field moves it a
   field's height of lines; the bottom row trades some space bar for a newline key (`corner-down-left`).
-  `choices = { { key, label, options = { {id, text} }, value } }`: an `adjustments` icon at the bar's right opens a
-  foldout with a row of buttons per choice (the picked one inverted; stays open while picking, a tap outside closes
-  it); `onSubmit` gets the picks as `{ [key] = id }` (Claude chat's compose: model, effort, reply length). Holds: a letter types
+  `choices = { { key, label, options = { {id, text} }, value } }`: a line right above the keys shows the picks
+  ("Opus · High · Short"); a tap on it or on the `adjustments` icon at the bar's right opens a foldout over the keys
+  (the field stays in view) with a row of buttons per choice (the picked one inverted; stays open while picking, a tap
+  outside closes it); `onSubmit` gets the picks as `{ [key] = id }` (Claude chat's compose: model, effort, reply length). Holds: a letter types
   its alternate (a capital where it has none), backspace deletes a word, shift locks (lines icon). Back cancels. It closes before calling
   `onSubmit`, so the callback can show the next screen or reopen it (Shelf's send code does on a wrong code).
   Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the

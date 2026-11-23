@@ -10,7 +10,6 @@ book they start a new chat about the passage.
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
-local ConfirmBox = require("ui/widget/confirmbox")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local DataStorage = require("datastorage")
 local Device = require("device")
@@ -837,7 +836,8 @@ function ClaudeChat:open()
         edge_slide = edgeSlide,
         on_new = function() self:askNewChat() end,
         on_open = function(path) self:openChatView(path) end,
-        on_hold = function(chat) self:chatMenu(chat) end,
+        on_rename = function(chat) self:renameChat(chat) end,
+        on_delete = function(chat) self:deleteChat(chat) end,
         on_settings = function() self:showSettings() end,
         on_close = function() self:closeChats() end,
     }
@@ -845,33 +845,13 @@ function ClaudeChat:open()
     UIManager:show(window, "ui")
 end
 
--- Hold on a chat in the chats window: rename it (the title in its state; the file keeps its name and date) or
--- delete it.
-function ClaudeChat:chatMenu(chat)
-    local dialog
-    dialog = ButtonDialog:new{
-        title = chat.title,
-        buttons = {
-            { { text = _("Rename"), callback = function()
-                UIManager:close(dialog)
-                self:renameChat(chat)
-            end } },
-            { { text = _("Delete"), callback = function()
-                UIManager:close(dialog)
-                UIManager:show(ConfirmBox:new{
-                    text = T(_("Delete this chat?\n\n%1"), chat.title),
-                    ok_text = _("Delete"),
-                    ok_callback = function()
-                        require("apps/filemanager/filemanager"):deleteFile(chat.path, true)
-                        if self.chats_window then self.chats_window:reload() end
-                    end,
-                })
-            end } },
-        },
-    }
-    UIManager:show(dialog)
+-- Hold on a chat in the chats window, Delete in its action menu (asked there first): removes the file and its sidecar.
+function ClaudeChat:deleteChat(chat)
+    require("apps/filemanager/filemanager"):deleteFile(chat.path, true)
+    if self.chats_window then self.chats_window:reload() end
 end
 
+-- Rename changes the title in its state; the file keeps its name and date.
 function ClaudeChat:renameChat(chat)
     Keyboard.ask{
         title = _("Rename chat"),

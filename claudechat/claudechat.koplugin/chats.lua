@@ -1,10 +1,11 @@
 --[[--
 Claude chats: the Shelf's Claude tile. A paper-kit Page: a New chat button, then every chat newest first (title left,
 date right), a page at a time. Left and right swipes turn pages, up and down along a side edge run the reader's own
-gestures (`edge_slide`), a hold on a chat opens its menu. The bar's settings icon opens the settings page.
+gestures (`edge_slide`), a hold on a chat opens its action menu under it (Rename, Delete; Delete asks in the same panel). The bar's settings icon opens the settings page.
 --]]--
 
 local UIManager = require("ui/uimanager")
+local _ = require("gettext")
 local Kit = require("paper.kit")
 local Page = require("paper.page")
 
@@ -18,7 +19,8 @@ local Chats = Page:extend{
     edge_slide = nil,  -- function(window, ges) -> true when it ran a gesture
     on_new = nil,
     on_open = nil,     -- function(path)
-    on_hold = nil,     -- function(chat)
+    on_rename = nil,   -- function(chat)
+    on_delete = nil,   -- function(chat)
     on_settings = nil,
     on_close = nil,
 }
@@ -52,6 +54,7 @@ function Chats:perPage()
 end
 
 function Chats:turn(step)
+    self.held = nil
     local pages = math.max(1, math.ceil(#self.chats / self:perPage()))
     local page = math.max(1, math.min(pages, self.page + step))
     if page == self.page then return end
@@ -78,11 +81,34 @@ function Chats:paintBody(bb, top)
         right = right - k:text(bb, self.short_date(chat.mtime), "small", right, base, "end")
         k:text(bb, k:fit(chat.title, "subtitle", right - 2 * G), "subtitle", G, base)
         bb:paintRect(G, y + rh - k.line, W - 2 * G, k.line, Kit.BLACK)
-        self:target({ x = 0, y = y, w = W, h = rh }, function() self.on_open(chat.path) end, function() self.on_hold(chat) end)
+        self:target({ x = 0, y = y, w = W, h = rh }, function() self.on_open(chat.path) end,
+            function() self.held, self.held_y, self.confirm = chat, y + rh, false end)
     end
     if pages > 1 then
         k:text(bb, self.page .. " / " .. pages, "normal", math.floor(W / 2), self.dimen.h - G, "middle")
     end
+    if self.held then self:paintHeld(bb) end
+end
+
+-- The held chat's actions, right under its row (above it near the bottom). Delete turns the same panel into the
+-- question, so nothing else moves.
+function Chats:paintHeld(bb)
+    local chat = self.held
+    local G = self.kit:px(Kit.G)
+    local y = self.held_y + G
+    if y + self:actionsHeight() > self.dimen.h - G then y = self.held_y - self:rowH() - G - self:actionsHeight() end
+    local close = function() self.held = nil end
+    if self.confirm then
+        self:paintActions(bb, y, _("Delete this chat?"), {
+            { _("Keep"), close },
+            { _("Delete"), function() close(); self.on_delete(chat) end },
+        }, close)
+        return
+    end
+    self:paintActions(bb, y, chat.title, {
+        { _("Rename"), function() close(); self.on_rename(chat) end },
+        { _("Delete"), function() self.confirm = true end },
+    }, close)
 end
 
 return Chats
