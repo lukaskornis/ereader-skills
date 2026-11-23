@@ -26,6 +26,23 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Network never blocks the UI: every request, download and upload runs in a subprocess (`FFIUtil.runInSubProcess`, polled with `scheduleIn`; see `Bookdrop.*Async` in the Shelf or the Books app's `net.lua`). The screen always says in words what it is doing and why it waits: "Turning on Wi-Fi…", "Getting a code…", "Downloading X… 1.2 MB", "Can't reach X. Retrying in 5 s." Never a screen that looks frozen. KOReader's own Wi-Fi start blocks a few seconds: show the status and `forceRePaint` before it (2026-11-22).
 - On an open question he usually types a message instead of answering a picker: pick the default, say it in one line, go.
 
+### House style (2026-11-23, binding for every app and panel)
+- Research the best examples of the kind of app first; take the best idea from each.
+- Paper cuts: no rounded corners. One stroke width for icons and one border width everywhere.
+- A2 black and white by default; menus react at once, with the least possible redraw.
+- Buttons look raised: a solid bottom shadow. Sliders: small dotted ticks every 10 or 20 %, or a solid tick per step when there are few states.
+- No wasted space, nothing overlapping. Icons, with a word when needed, over text. Show only what matters now. Elements keep their place, so redraws stay small.
+- Fonts: serif, four sizes only (title, subtitle, normal, small), the same in every app. Themed apps may use a fitting font, same sizes.
+- Non-fullscreen apps share one top bar: back arrow, app name, time, indicator icons. Long press on an item: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotates where they fit.
+- Themed apps are built from their own elements (Minesweeper: the game's mine is its icon and title, buttons look like cells). Games show a stat that builds investment, as icons (fields finished, mines defused, cells opened).
+- App icons and larger art: rich detail, not bare minimal SVGs.
+- Own shared keyboard, never KOReader's: numbers (one compact line), letters (QWERTY) or full; big simple keys for imprecise touch.
+- Play to e-ink: avoid real-time motion; when needed, fake fluidity (style, predictive smoothed touch). Animations that render in one A2 pass: letter-by-letter text, noise dissolve, ripples, random time offsets.
+- Content text (long texts) is selectable like a book: copy, highlight, dictionary, Claude explain.
+- Never frozen, never silent: every long job runs off the UI thread and shows state (changing icon, bar or toast); every input is acknowledged. No internet or a dead provider must not break anything: fall back to a simple substitute, log the error, show it, keep the UI alive.
+- LED (RGB): red error, orange autonomous dev traffic, faint green charging, periodic green blink when full, cyan downloading, blue syncing.
+- Test on the Mac in the KOReader emulator; the reader only for the final manual check.
+
 ## Dev loop
 - Pure logic on the Mac, the reader only for touch, panel and look. "Why are you testing every time on the real tablet?"
 - One shell line per check: push or `ink reload`, `ink eval` setup, input, one `ink shot` at the end. No `sleep`: reload, time and eval return once settled. Paint kept adding `sleep 1.5` after he complained.
