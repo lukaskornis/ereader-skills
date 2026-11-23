@@ -75,6 +75,15 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    the changed cells only; speed 1-5, Walls/Wrap, seven levels (one switch each in the menu); best per level and mode,
    games and apples as icons; golden tapes `snake/logic_test.lua` and `snake/input_emu_test.lua`; Shelf tile after
    Crossword; kit got snake and apple icons.
+15. DONE: Swipe typing on the paper keyboard. Kit: `paper/swipe.lua` (SHARK2-style decoder: shape,
+   location and end-key channels plus frequency, candidates by first/last key and length; personal words in
+   `paper_swipe_words` rank above, learnt only from prose fields (`learn = true`), alphabetic words only; list loads in
+   5 ms slices), `paper/words/` (40k SCOWL words by OpenSubtitles frequency, CC BY-SA 4.0, built by
+   `paperkit/swipe_words.py`). Keyboard: a touch that leaves its key is a swipe, live A2 trail (`paper/pen.lua`), best
+   word typed with auto space, 3 candidates in a strip on the keys (tap swaps), backspace takes the swiped word,
+   punctuation pulls the space in. Synthetic accuracy 74% top-1 / 94% top-3 careful, 62% / 87% sloppy; 0.3 ms a
+   decode on the Mac. Tests: `paperkit/swipe_test.lua`, swipe cases in `keys_logic_test.lua`, golden tape
+   `paperkit/swipe_emu_test.lua`. Not checked on the Kobo yet (feel, load time).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes

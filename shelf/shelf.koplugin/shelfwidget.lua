@@ -1331,6 +1331,7 @@ end
 -- Our keyboard, then KOReader's file search over the whole library (titles and authors too where cover browser has them).
 function ShelfWidget:showSearch()
     Keyboard.ask{
+        learn = true,
         title = "Search books",
         hint = "Title or author",
         text = self.search and self.search.query or last_query,

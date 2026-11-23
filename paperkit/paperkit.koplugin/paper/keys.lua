@@ -109,11 +109,52 @@ function Keys:deleteWord()
 end
 
 function Keys:clear()
-    self.chars, self.cursor = {}, 0
+    self.chars, self.cursor, self.swiped = {}, 0, nil
 end
 
 function Keys:moveTo(i)
     self.cursor = math.max(0, math.min(#self.chars, i))
+    self.swiped = nil
+end
+
+-- Swipe typing. The last swiped word stays open (self.swiped: from, n, words, pick, case) until the next edit:
+-- a candidate pick replaces it, backspace takes it back whole, punctuation pulls in its trailing space.
+local PUNCT = { ["."] = true, [","] = true, ["?"] = true, ["!"] = true, [":"] = true, [";"] = true }
+
+-- A word as shift had it when swiped: once = capital first letter, lock = all capitals.
+function Keys.cased(word, case)
+    if case == "lock" then return word:upper() end
+    if case == "once" then return word:sub(1, 1):upper() .. word:sub(2) end
+    return word
+end
+
+local function put(self, s)
+    local word = Keys.cased(s.words[s.pick], s.case)
+    self.cursor = s.from
+    self:insert(word .. " ")
+    s.n = #chars(word) + 1
+end
+
+-- Types the best of words (candidates, best first) with a space after it, and one before unless the cursor
+-- follows a blank or starts the text.
+function Keys:swipe(words)
+    if not words or #words == 0 then return end
+    local case = self.layer == "letters" and self.shift or "off"
+    if self.shift == "once" then self.shift = "off" end
+    if self.cursor > 0 and not BLANK[self.chars[self.cursor]] then self:insert(" ") end
+    local s = { from = self.cursor, words = words, pick = 1, case = case }
+    put(self, s)
+    self.swiped = s
+end
+
+-- Replaces the last swiped word with candidate i.
+function Keys:pick(i)
+    local s = self.swiped
+    if not s or not s.words[i] then return end
+    self.cursor = s.from + s.n
+    for _ = 1, s.n do self:backspace() end
+    s.pick = i
+    put(self, s)
 end
 
 function Keys:tapShift()
@@ -130,6 +171,18 @@ end
 -- A tap on key; returns "enter" when it asks to submit.
 function Keys:press(key)
     local kind = key.kind
+    local s = self.swiped
+    if s and kind ~= "shift" and kind ~= "layer" then
+        self.swiped = nil
+        -- Right after a swipe: backspace takes the word and its space, space and enter don't add a second
+        -- space, punctuation goes where the space was.
+        if kind == "back" then
+            for _ = 1, s.n do self:backspace() end
+            return
+        end
+        if kind == "space" then return end
+        if kind == "enter" or kind == "newline" or (kind == "char" and PUNCT[key.ch]) then self:backspace() end
+    end
     if kind == "char" then self:type(key.ch)
     elseif kind == "space" then self:insert(" ")
     elseif kind == "newline" then self:insert("\n")
@@ -142,6 +195,7 @@ end
 -- A long press: a letter types its alternate (or itself in capitals without one), backspace takes a word, shift locks.
 function Keys:hold(key)
     local kind = key.kind
+    if kind ~= "shift" then self.swiped = nil end
     if kind == "char" then self:insert(key.alt or key.ch:upper())
     elseif kind == "back" then self:deleteWord()
     elseif kind == "shift" then self:lockShift()

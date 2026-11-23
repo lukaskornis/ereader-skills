@@ -101,4 +101,20 @@ check(Keys.scroll(1, 5, 3, 8) == 3, "scroll down to the cursor")
 check(Keys.scroll(4, 2, 3, 8) == 2, "scroll up to the cursor")
 check(Keys.scroll(6, 4, 3, 4) == 2, "shrunk text pulls the view back")
 
+-- Swiped words: spaced, replaceable by a pick, taken back whole, and punctuation pulls in the auto space.
+local w = Keys.new("say")
+w:swipe({ "hello", "jello" })
+check(w:text() == "say hello ", "swipe spaces the word: [" .. w:text() .. "]")
+w:pick(2)
+check(w:text() == "say jello " and w.swiped.pick == 2, "pick replaces it: [" .. w:text() .. "]")
+w:press(key(".")) w:press({ kind = "space" })
+check(w:text() == "say jello. " and not w.swiped, "punctuation takes the space's place: [" .. w:text() .. "]")
+w:tapShift(); w:swipe({ "there" }); w:press({ kind = "back" })
+check(w:text() == "say jello. " and w.shift == "off", "backspace takes the swiped word whole: [" .. w:text() .. "]")
+w:swipe({ "you" }); w:press({ kind = "space" }); w:press(key("a"))
+check(w:text() == "say jello. you a", "space after a swipe adds none: [" .. w:text() .. "]")
+w:lockShift(); w:swipe({ "ok" })
+check(w:text() == "say jello. you a OK ", "shift lock swipes capitals: [" .. w:text() .. "]")
+check(w:press({ kind = "enter" }) == "enter" and w:text() == "say jello. you a OK", "enter drops the auto space")
+
 if fails == 0 then print("keys logic: all PASS") else print(fails .. " FAIL") os.exit(1) end

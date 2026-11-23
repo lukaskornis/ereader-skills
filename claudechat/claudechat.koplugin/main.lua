@@ -762,6 +762,7 @@ local SHOW = {
 -- Opening prompt editor: the paper keyboard, multi-line; an empty prompt clears it.
 local function editOpening(cfg, change)
     Keyboard.ask{
+        learn = true,
         title = _("Opening prompt"),
         icon = "claude",
         text = cfg.opening or "",
@@ -854,6 +855,7 @@ end
 -- Rename changes the title in its state; the file keeps its name and date.
 function ClaudeChat:renameChat(chat)
     Keyboard.ask{
+        learn = true,
         title = _("Rename chat"),
         icon = "pencil",
         text = chat.title,
@@ -904,6 +906,7 @@ function ClaudeChat:prompt(title, on_text, text, choice)
     local cfg = config()
     choice = choice or { model = cfg.model or DEFAULT_MODEL, effort = cfg.effort or DEFAULT_EFFORT }
     Keyboard.ask{
+        learn = true,
         title = title,
         icon = "claude",
         text = text or cfg.unsent,

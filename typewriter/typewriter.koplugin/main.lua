@@ -106,6 +106,7 @@ end
 
 function TypewriterWidget:saveAs()
     Keyboard.ask{
+        learn = true,
         title = _("Save as"),
         icon = "pencil",
         text = self.path:match("([^/]+)%.txt$"),

@@ -4,13 +4,17 @@
 -- QWERTY with shift, symbols). multiline: the field wraps words, grows to the lines that fit, then scrolls, and the
 -- bottom row gets a newline key. choices: rows of options ({ key, label, options = { {id, text} }, value }) in a
 -- foldout over the keys behind the bar's adjustments icon or the picks line above the keys; onSubmit gets the
--- picked ids as { [key] = id }.
+-- picked ids as { [key] = id }. Swipe typing on the letters: a touch that leaves its key draws a trail and types
+-- the decoded word (paper/swipe.lua), with the other candidates in a strip on the keys.
 -- Each tap repaints through Kit.Input, so only the changed key labels and field pixels refresh, in A2 where black
 -- and white. Layouts and editing live in paper/keys.lua.
+local GestureRange = require("ui/gesturerange")
 local UIManager = require("ui/uimanager")
 local Kit = require("paper.kit")
 local Keys = require("paper.keys")
 local Page = require("paper.page")
+local Pen = require("paper.pen")
+local Swipe = require("paper.swipe")
 
 local Keyboard = Page:extend{
     title = "Search",
@@ -20,6 +24,7 @@ local Keyboard = Page:extend{
     layer = nil,      -- "symbols" to start on the symbols layer (addresses)
     allow_empty = false,
     multiline = false,
+    learn = false,    -- prose fields: submitted words join the personal swipe list (not codes or addresses)
     choices = nil,
     onSubmit = nil,
     onCancel = nil,
@@ -33,6 +38,13 @@ end
 
 -- Multi-line field text: normal size, like content.
 local LINE_ROLE = "normal"
+-- Personal swipe words, shared by every keyboard and app.
+local SWIPE_KEY = "paper_swipe_words"
+-- The word list loads in slices of this much CPU time with a pause between, so taps keep coming through; swipes
+-- before it is done decode against the part loaded and the personal words.
+local SWIPE_SLICE_S, SWIPE_PAUSE_S = 0.005, 0.02
+local swipe_ready, decoder = false, nil
+local SWIPE_EVENTS
 
 function Keyboard:init()
     if self.choices then
@@ -42,9 +54,17 @@ function Keyboard:init()
     end
     Page.init(self)
     self.keys = Keys.new(self.text, self.layer, self.multiline)
-    if self.multiline then
-        self.widths, self.widths_n = {}, 0
-        self.onSwipe = function(page, arg, ges) return page:swipeLines(ges) or Kit.Input.onSwipe(page, arg, ges) end
+    if self.multiline then self.widths, self.widths_n = {}, 0 end
+    for name, fn in pairs(SWIPE_EVENTS) do self[name] = fn end
+    self.ges_events.MultiSwipe = { GestureRange:new{ ges = "multiswipe", range = self.dimen } }
+    self.pen = Pen.new(self, math.max(2, self.kit:px(1.5)))
+    if not swipe_ready then
+        swipe_ready = true
+        Swipe.personal(G_reader_settings:readSetting(SWIPE_KEY) or {})
+        local function step()
+            if not Swipe.loadSome(SWIPE_SLICE_S) then UIManager:scheduleIn(SWIPE_PAUSE_S, step) end
+        end
+        UIManager:scheduleIn(SWIPE_PAUSE_S, step)
     end
 end
 
@@ -60,6 +80,7 @@ end
 function Keyboard:submit()
     local text = self.keys:text()
     if not self.allow_empty and not text:find("%S") then return end
+    if self.learn then self:learnWords(text) end
     self:close()
     if self.onSubmit then self.onSubmit(text, self.picked) end
 end
@@ -70,24 +91,61 @@ function Keyboard:paintBody(bb, top)
     local field_h = k:px(Kit.BUTTON)
     -- With choices, a line right above the keys shows the picks ("Opus · High · Short"); a tap on it opens them.
     local pick_h = self.choices and k:px(Kit.TOUCH) - G or 0
+    -- The swipe candidates' strip sits right on the keys; its room is kept so nothing moves when it shows.
+    local strip_h = k:px(Kit.TOUCH)
     local keys_top
     if self.multiline then
         -- Keys keep one place while the field grows: room for at least three lines decides their size once.
         local lh = k:lineHeight(LINE_ROLE)
         local pad = math.floor((field_h - lh) / 2)
         local rows = #self.keys:rows()
-        local room = self.dimen.h - G - (top + G) - G - pick_h - (3 * lh + 2 * pad)
+        local room = self.dimen.h - G - (top + G) - G - pick_h - strip_h - (3 * lh + 2 * pad)
         local pitch = math.min(k:px(60), math.floor(room / rows))
         keys_top = self.dimen.h - G - rows * pitch
-        local fit = math.max(1, math.floor((keys_top - pick_h - G - (top + G) - 2 * pad) / lh))
+        local fit = math.max(1, math.floor((keys_top - strip_h - pick_h - G - (top + G) - 2 * pad) / lh))
         self:paintLines(bb, G, top + G, self.dimen.w - 2 * G, pad, lh, fit)
         self:paintKeys(bb, keys_top)
     else
         self:paintField(bb, G, top + G, self.dimen.w - 2 * G, field_h)
-        keys_top = self:paintKeys(bb, top + G + field_h + G + pick_h)
+        keys_top = self:paintKeys(bb, top + G + field_h + G + pick_h + strip_h)
     end
+    self:paintStrip(bb, keys_top - strip_h, strip_h)
+    keys_top = keys_top - strip_h
     if self.choices then self:paintPicks(bb, keys_top, pick_h) end
     if self.choices_open then self:paintChoices(bb, keys_top) end
+end
+
+-- The swiped word's candidates in one row of flat cells on top of the keys, the typed one inverted; a tap
+-- swaps it in. Only there while the swiped word is still open.
+function Keyboard:paintStrip(bb, y, h)
+    local s = self.keys.swiped
+    if not s then return end
+    local k = self.kit
+    local G, line, W = k:px(Kit.G), k.line, self.dimen.w
+    local n, inset = #s.words, k:px(4)
+    local base = y + math.floor(h / 2 + k:px(Kit.SIZES.normal * 0.35))
+    bb:paintRect(G, y, W - 2 * G, h, Kit.WHITE)
+    for i, word in ipairs(s.words) do
+        local x = G + math.floor((i - 1) * (W - 2 * G) / n + 0.5)
+        local r = G + math.floor(i * (W - 2 * G) / n + 0.5)
+        if i > 1 then bb:paintRect(x, y, line, h, Kit.BLACK) end
+        local label = k:fit(Keys.cased(word, s.case), "normal", r - x - 2 * inset)
+        k:text(bb, label, "normal", x + math.floor((r - x) / 2), base, "middle")
+        if i == s.pick then bb:invertRect(x + line, y + line, r - x - 2 * line, h - line) end
+        self:target({ x = x, y = y, w = r - x, h = h }, function() self.keys:pick(i) end)
+    end
+    bb:paintBorder(G, y, W - 2 * G, h + line, line, Kit.BLACK)
+end
+
+-- Words in a prose field's submitted text join the personal swipe list (they rank above the word list from then
+-- on). Only alphabetic words (an inner apostrophe allowed): "ab12" or "192.168" teach nothing.
+function Keyboard:learnWords(text)
+    local learnt = false
+    for token in text:gmatch("%S+") do
+        local word = token:gsub("^%p+", ""):gsub("%p+$", "")
+        if word:match("^%a+'?%a*$") then learnt = Swipe.learn(word:lower()) or learnt end
+    end
+    if learnt then G_reader_settings:saveSetting(SWIPE_KEY, Swipe.personal()) end
 end
 
 -- The picks on one line over the keys, in fixed place so a change repaints only this line.
@@ -261,6 +319,8 @@ function Keyboard:paintKeys(bb, top)
     local unit = (W - 2 * G) / Keys.ROW_UNITS
     local y0 = H - G - #rows * pitch
     local y = y0
+    -- Where the letters are, for swipes: key units from the grid's corner.
+    self.key_grid = { x = G, y = y0, unit = unit, pitch = pitch, cells = {} }
     for _, row in ipairs(rows) do
         for i, key in ipairs(row) do
             local kx = G + math.floor(key.at * unit + 0.5)
@@ -270,8 +330,9 @@ function Keyboard:paintKeys(bb, top)
             bb:paintRect(x, y, right - x, pitch, Kit.WHITE)
             self:paintKey(bb, key, kx, y, kr - kx, pitch)
             if i > 1 then bb:paintRect(x, y, line, pitch, Kit.BLACK) end
-            self:target({ x = x, y = y, w = right - x, h = pitch },
-                function() self:onKey(key, false) end, function() self:onKey(key, true) end)
+            local cell = { x = x, y = y, w = right - x, h = pitch }
+            self.key_grid.cells[#self.key_grid.cells + 1] = { r = cell, key = key }
+            self:target(cell, function() self:onKey(key, false) end, function() self:onKey(key, true) end)
         end
         if y > y0 then bb:paintRect(G, y, W - 2 * G, line, Kit.BLACK) end
         y = y + pitch
@@ -310,6 +371,118 @@ function Keyboard:paintKey(bb, key, x, y, w, h)
     if kind == "shift" and keys.shift ~= "off" then
         bb:invertRect(x + k.line, y + k.line, w - 2 * k.line, h - 2 * k.line)
     end
+end
+
+-- Swipe typing ---------------------------------------------------------------------------------------
+-- A touch on a letter starts a trace; once the finger leaves that key it is a swipe and the trail shows
+-- (paper/pen.lua, A2 straight to the screen). On lift the path is decoded (paper/swipe.lua) and the best word
+-- typed; a trace that never left its key, or too short to read, is a tap on that key. Holds keep their meaning
+-- until the finger has left the key.
+
+function Keyboard:swipeKey(x, y)
+    local grid = self.key_grid
+    if not grid or self.keys.layer ~= "letters" or self.choices_open or self.card then return end
+    for _, c in ipairs(grid.cells) do
+        if c.key.kind == "char" and Kit.hit(c.r, x, y) then return c end
+    end
+end
+
+function Keyboard:traceMove(pos)
+    local t = self.trace
+    if not t or not pos then return t ~= nil end
+    local p = t.pts
+    local n = #p
+    p[n + 1], p[n + 2] = pos.x, pos.y
+    if not t.live and not Kit.hit(t.cell.r, pos.x, pos.y) then
+        t.live = true
+        for i = 3, n + 1, 2 do self.pen:line(p[i - 2], p[i - 1], p[i], p[i + 1]) end
+    elseif t.live then
+        self.pen:line(p[n - 1], p[n], pos.x, pos.y)
+    end
+    return true
+end
+
+function Keyboard:traceEnd(pos)
+    local t = self.trace
+    if not t then return false end
+    self:traceMove(pos)
+    self.trace = nil
+    self.pen:stop()
+    local words
+    if t.live then
+        local grid, pts = self.key_grid, {}
+        for i = 1, #t.pts - 1, 2 do
+            pts[i], pts[i + 1] = (t.pts[i] - grid.x) / grid.unit, (t.pts[i + 1] - grid.y) / grid.pitch
+        end
+        decoder = decoder or Swipe.new(self.keys:rows())
+        local top = decoder:decode(pts, 3)
+        if top then
+            words = {}
+            for i, w in ipairs(top) do words[i] = w.word end
+        end
+    end
+    if words then
+        self.keys:swipe(words)
+    else
+        self:onKey(t.cell.key, false)
+    end
+    -- The repaint diffs the trail away and refreshes the field and the strip.
+    self:inputRefresh()
+    return true
+end
+
+SWIPE_EVENTS = {}
+
+function SWIPE_EVENTS:onTouch(arg, ges)
+    self.trace = nil
+    local cell = self:swipeKey(ges.pos.x, ges.pos.y)
+    if cell then self.trace = { cell = cell, pts = { ges.pos.x, ges.pos.y } } end
+    return Kit.Input.onTouch(self, arg, ges)
+end
+
+function SWIPE_EVENTS:onPan(arg, ges)
+    if self:traceMove(ges.pos) then return true end
+    return Kit.Input.onPan(self, arg, ges)
+end
+
+function SWIPE_EVENTS:onHoldPan(arg, ges)
+    if self:traceMove(ges.pos) then return true end
+    return Kit.Input.onHoldPan(self, arg, ges)
+end
+
+function SWIPE_EVENTS:onPanRelease(arg, ges)
+    if self:traceEnd(ges.pos) then return true end
+    return Kit.Input.onPanRelease(self, arg, ges)
+end
+
+function SWIPE_EVENTS:onHoldRelease(arg, ges)
+    if self:traceEnd(ges.pos) then return true end
+    return Kit.Input.onHoldRelease(self, arg, ges)
+end
+
+-- A fast swipe ends as a swipe (or a multiswipe when it turned): its pans already traced the path. Elsewhere
+-- an up or down swipe on a multi-line field scrolls it.
+function SWIPE_EVENTS:onSwipe(arg, ges)
+    if self:traceEnd(ges.end_pos) then return true end
+    if self.multiline and self:swipeLines(ges) then return true end
+    return Kit.Input.onSwipe(self, arg, ges)
+end
+
+function SWIPE_EVENTS:onMultiSwipe(_, ges)
+    self:traceEnd(ges.end_pos)
+    return true
+end
+
+function SWIPE_EVENTS:onTap(arg, ges)
+    self.trace = nil
+    return Kit.Input.onTap(self, arg, ges)
+end
+
+-- A hold on a still finger types the key's alternate; once the finger has left the key it is a slow swipe.
+function SWIPE_EVENTS:onHold(arg, ges)
+    if self.trace and self.trace.live then return true end
+    self.trace = nil
+    return Kit.Input.onHold(self, arg, ges)
 end
 
 return Keyboard

@@ -414,6 +414,7 @@ end
 
 function Browser:askSearch()
     Keyboard.ask{
+        learn = true,
         title = "Search books",
         hint = "Title or author",
         onSubmit = function(text)

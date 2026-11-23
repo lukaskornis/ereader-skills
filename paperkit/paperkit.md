@@ -44,6 +44,15 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   outside closes it); `onSubmit` gets the picks as `{ [key] = id }` (Claude chat's compose: model, effort, reply length). Holds: a letter types
   its alternate (a capital where it has none), backspace deletes a word, shift locks (lines icon). Back cancels. It closes before calling
   `onSubmit`, so the callback can show the next screen or reopen it (Shelf's send code does on a wrong code).
+  Swipe typing (letters layer): a touch that leaves its letter's key is a swipe; the trail shows live (`paper/pen.lua`,
+  A2), and on lift `paper/swipe.lua` decodes the path and types the best word with a space after it (and one before
+  unless after a blank; shift once capitalises it, lock writes capitals). The 2-3 candidates show in a strip of flat
+  cells right on the keys (the typed one inverted; room kept, so nothing moves; only there while the word is open);
+  a tap on one swaps it in. Right after a swipe, backspace takes the whole word, space adds no second space, and
+  punctuation or enter take the auto space back. A trace that never left its key (or too short to read) is a tap on
+  it; a still hold still types the alternate. `learn = true` (prose fields: Claude prompts and rename, Typewriter,
+  book searches; not codes or addresses) adds the submitted text's alphabetic words to the personal list
+  (`paper_swipe_words`).
   Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the
   diff sends only the changed pixels: a letter is one small UI refresh of the field; shift or a layer change
   refreshes each changed key label separately, nothing else.
@@ -53,6 +62,21 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   line, an overlong word splits by characters), `lineOf`, `lineSpan`, `nearest` (tap to cursor) and `scroll`.
   `Keys.new(text, "puzzle")` is capitals plus backspace only. Another page can draw the keys: set `page.keys`,
   `page.paintKey = Keyboard.paintKey` and `page:onKey(key, hold)`, then `Keyboard.paintKeys(page, bb, top)` (Crossword).
+- `paper/swipe.lua`: the swipe decoder, no KOReader requires; `luajit paperkit/swipe_test.lua`. SHARK2-style: the
+  path (key units: x in key widths, y in rows) and each candidate's key-centre path resample to 32 points and are
+  compared by shape (centred, scaled) and location, plus start and end against the word's first and last keys, with
+  the word's frequency (Zipf on list rank). Candidates are words whose first and last keys lie near the path's ends
+  and whose ideal length fits; the end and frequency terms bound the score, so only a few hundred get the full
+  comparison. `Swipe.new(rows)`, `dec:decode(pts, 3)` (best first), `Swipe.learn(word)` (a personal word ranks like
+  list rank 50 / uses, and new words become swipeable), `Swipe.personal()` round-trips them. The list,
+  `paper/words/en.txt`, is 40,000 words most frequent first (SCOWL words ranked by OpenSubtitles counts, contractions
+  rejoined; CC BY-SA 4.0, notices and licences in `paper/words/`; rebuilt by `paperkit/swipe_words.py`); it loads once,
+  from the first keyboard's open, in 5 ms CPU slices 20 ms apart (`Swipe.loadSome`; 20 ms in all on the Mac, about
+  0.2-0.4 s on the Kobo), so taps never wait; a swipe before then decodes against the part loaded and the personal words. Synthetic set (400 of the 3000
+  commonest words, seeded scatter, cut corners, jitter): careful swipes 74% top-1, 94% top-3; sloppy 62% / 87%;
+  ideal paths 90% / 100% (the misses share a path: setting/seeing, its/is). 0.3 ms a decode on the Mac warm, worst
+  2-4 ms (about 5-60 ms on the Kobo); the first decodes of a bucket build its templates (worst ~10 ms on the Mac).
+  Keyboard tape: `paperkit/swipe_emu_test.lua` (`./emu test paperkit`).
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing
   with bookdrop.cc's `Date`, which Shelf runs once Wi-Fi is up). The top bar hides the clock while it can't be.
 - `paper/ink.lua`: handwriting recognition, no KOReader requires; `luajit paperkit/ink_test.lua`. A $P point-cloud
