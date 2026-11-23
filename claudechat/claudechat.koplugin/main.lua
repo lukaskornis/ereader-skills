@@ -22,7 +22,6 @@ local HtmlBoxWidget = require("ui/widget/htmlboxwidget")
 local IconButton = require("ui/widget/iconbutton")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local InputDialog = require("ui/widget/inputdialog")
 local JSON = require("json")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local NetworkMgr = require("ui/network/manager")
@@ -47,6 +46,7 @@ local PLUGINS = DIR:match("^(.*/)[^/]+/$")
 if not package.path:find("paperkit.koplugin", 1, true) then
     package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
 end
+local Keyboard = require("paper.keyboard")
 
 local HEADER = "<!--claudechat "
 local REQUEST_TIMEOUT_S = 600
@@ -760,25 +760,21 @@ local SHOW = {
     { key = "show_five_hour", label = _("5h limit") },
 }
 
--- Opening prompt editor, on the stock keyboard until the shared one.
+-- Opening prompt editor: the paper keyboard, multi-line; an empty prompt clears it.
 local function editOpening(cfg, change)
-    local dialog
-    dialog = InputDialog:new{
+    Keyboard.ask{
         title = _("Opening prompt"),
-        input = cfg.opening or "",
-        input_hint = _("I read on an e-ink reader. Prefer short paragraphs."),
-        allow_newline = true,
-        buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-            { text = _("Save"), callback = function()
-                local text = util.trim(dialog:getInputText())
-                UIManager:close(dialog)
-                change("opening", text ~= "" and text or nil)
-            end },
-        }},
+        icon = "claude",
+        text = cfg.opening or "",
+        hint = _("How Claude should answer"),
+        enter = "check",
+        multiline = true,
+        allow_empty = true,
+        onSubmit = function(typed)
+            local text = util.trim(typed)
+            change("opening", text ~= "" and text or nil)
+        end,
     }
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
 end
 
 function ClaudeChat:init()
@@ -804,24 +800,21 @@ function ClaudeChat:addToMainMenu(menu_items)
 end
 
 function ClaudeChat:editRelay(on_saved)
-    local dialog
-    dialog = InputDialog:new{
-        title = _("Mac relay address"),
-        input = config().host or "",
-        input_hint = "192.168.1.10:8787",
-        buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-            { text = _("Save"), is_enter_default = true, callback = function()
-                local cfg = config()
-                cfg.host = dialog:getInputText()
-                saveConfig(cfg)
-                UIManager:close(dialog)
-                on_saved()
-            end },
-        }},
+    Keyboard.ask{
+        title = _("Mac relay"),
+        icon = "world",
+        text = config().host or "",
+        hint = "192.168.1.10:8787",
+        enter = "check",
+        layer = "symbols",
+        allow_empty = true,
+        onSubmit = function(typed)
+            local cfg = config()
+            cfg.host = util.trim(typed)
+            saveConfig(cfg)
+            on_saved()
+        end,
     }
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
 end
 
 function ClaudeChat:showChats()
@@ -880,27 +873,22 @@ function ClaudeChat:chatMenu(chat)
 end
 
 function ClaudeChat:renameChat(chat)
-    local dialog
-    dialog = InputDialog:new{
+    Keyboard.ask{
         title = _("Rename chat"),
-        input = chat.title,
-        buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-            { text = _("Rename"), is_enter_default = true, callback = function()
-                local title = util.trim(dialog:getInputText())
-                UIManager:close(dialog)
-                local state = loadChat(chat.path)
-                if title == "" or not state then return end
-                state.title = title
-                local mtime = lfs.attributes(chat.path, "modification")
-                saveChat(chat.path, state)
-                lfs.touch(chat.path, mtime, mtime) -- keep its place in the newest-first list
-                if self.chats_window then self.chats_window:reload() end
-            end },
-        }},
+        icon = "pencil",
+        text = chat.title,
+        enter = "check",
+        onSubmit = function(typed)
+            local title = util.trim(typed)
+            local state = loadChat(chat.path)
+            if title == "" or not state then return end
+            state.title = title
+            local mtime = lfs.attributes(chat.path, "modification")
+            saveChat(chat.path, state)
+            lfs.touch(chat.path, mtime, mtime) -- keep its place in the newest-first list
+            if self.chats_window then self.chats_window:reload() end
+        end,
     }
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
 end
 
 function ClaudeChat:closeChats()
@@ -926,63 +914,34 @@ function ClaudeChat:showSettings()
     }, "ui")
 end
 
--- A row of toggles: a grey label, then one button per option; tapping one ticks it and unticks the rest.
-local function choiceRow(label, options, choice, key, dialog_ref)
-    local row = { { text = label, enabled = false, width = Screen:scaleBySize(70), font_size = 16 } }
-    for _, o in ipairs(options) do
-        table.insert(row, {
-            id = key .. "_" .. o.id,
-            text = o.text,
-            checked_func = function() return choice[key] == o.id end,
-            callback = function()
-                choice[key] = o.id
-                for _, other in ipairs(options) do
-                    local button = dialog_ref.dialog.button_table:getButtonById(key .. "_" .. other.id)
-                    if other.id ~= o.id and button then
-                        button.label_widget:setText(button:getDisplayText())
-                        button:refresh()
-                    end
-                end
-            end,
-        })
-    end
-    return row
-end
+-- Reply length: a short answer, or an in-depth article (Retry and Edit keep it).
+local LENGTHS = { { id = "short", text = "Short" }, { id = "long", text = "Article" } }
 
--- Asks for text with the on-screen keyboard, then calls on_text(text, choice) with the picked model, effort and length.
--- Starts from text, or else from the last typed question that never got an answer.
+-- Asks for text on the paper keyboard (multi-line, send key), then calls on_text(text, choice) with the picked
+-- model, effort and length; the adjustments foldout in the bar picks them. Starts from text, or else from the last
+-- typed question that never got an answer.
 function ClaudeChat:prompt(title, on_text, text, choice)
     local cfg = config()
     choice = choice or { model = cfg.model or DEFAULT_MODEL, effort = cfg.effort or DEFAULT_EFFORT }
-    local ref = {}
-    local dialog
-    -- length "long" asks for an in-depth article instead of a short reply; Retry and Edit keep it.
-    local function send(length)
-        local typed = util.trim(dialog:getInputText())
-        UIManager:close(dialog)
-        choice.length = length
-        if typed ~= "" then on_text(typed, choice) end
-    end
-    dialog = InputDialog:new{
+    Keyboard.ask{
         title = title,
-        input = text or cfg.unsent,
-        input_hint = _("Your question"),
-        allow_newline = true,
-        -- A fixed two-line box: one that grows line by line jumps around and repaints as you type.
-        text_height = 2 * math.floor(1.3 * Font:getFace("x_smallinfofont").size + 0.5),
-        buttons = {
-            choiceRow(_("Model"), MODELS, choice, "model", ref),
-            choiceRow(_("Effort"), EFFORTS, choice, "effort", ref),
-            {
-                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-                { text = _("Send"), is_enter_default = true, callback = function() send(nil) end },
-                { text = _("Long Send"), callback = function() send("long") end },
-            },
+        icon = "claude",
+        text = text or cfg.unsent,
+        hint = _("Your question"),
+        enter = "send",
+        multiline = true,
+        choices = {
+            { key = "model", label = _("Model"), options = MODELS, value = choice.model },
+            { key = "effort", label = _("Effort"), options = EFFORTS, value = choice.effort },
+            { key = "length", label = _("Reply"), options = LENGTHS, value = choice.length or "short" },
         },
+        onSubmit = function(typed, picked)
+            local trimmed = util.trim(typed)
+            choice.model, choice.effort = picked.model, picked.effort
+            choice.length = picked.length == "long" and "long" or nil
+            if trimmed ~= "" then on_text(trimmed, choice) end
+        end,
     }
-    ref.dialog = dialog
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
 end
 
 function ClaudeChat:askNewChat()

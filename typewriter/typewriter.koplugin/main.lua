@@ -11,7 +11,6 @@ local Device = require("device")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local InputDialog = require("ui/widget/inputdialog")
 local lfs = require("libs/libkoreader-lfs")
 local RenderText = require("ui/rendertext")
 local UIManager = require("ui/uimanager")
@@ -27,6 +26,7 @@ if not package.path:find("paperkit.koplugin", 1, true) then
     package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
 end
 local Pages = dofile(DIR .. "tools.lua")
+local Keyboard = require("paper.keyboard")
 
 local MSC_RAW, KEY_MAGIC = 3, 0x54570000 -- "TW" + byte, written by tw-writer.lua
 local BACKSPACE, NEWLINE = 8, 10
@@ -105,29 +105,23 @@ function TypewriterWidget:newNote()
 end
 
 function TypewriterWidget:saveAs()
-    local dlg
-    dlg = InputDialog:new{
+    Keyboard.ask{
         title = _("Save as"),
-        input = self.path:match("([^/]+)%.txt$"),
-        buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
-            { text = _("Save"), is_enter_default = true, callback = function()
-                local name = dlg:getInputText():gsub("[/\\]", "-")
-                UIManager:close(dlg)
-                if name == "" then return end
-                local path = NOTES .. "/" .. name .. ".txt"
-                if path == self.path then return end
-                self.changed = true
-                self:save()
-                os.remove(path)
-                os.rename(self.path, path)
-                self.path = path
-                G_reader_settings:saveSetting("typewriter_file", path)
-            end },
-        }},
+        icon = "pencil",
+        text = self.path:match("([^/]+)%.txt$"),
+        enter = "check",
+        onSubmit = function(typed)
+            local name = typed:gsub("[/\\]", "-")
+            local path = NOTES .. "/" .. name .. ".txt"
+            if path == self.path then return end
+            self.changed = true
+            self:save()
+            os.remove(path)
+            os.rename(self.path, path)
+            self.path = path
+            G_reader_settings:saveSetting("typewriter_file", path)
+        end,
     }
-    UIManager:show(dlg)
-    dlg:onShowKeyboard()
 end
 
 function TypewriterWidget:browse()

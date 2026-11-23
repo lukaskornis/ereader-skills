@@ -7,13 +7,28 @@ Keys.__index = Keys
 -- letter keys. Every row is 10 letter keys wide; a shorter row is centred.
 local SHIFT, BACK = { kind = "shift", w = 1.5 }, { kind = "back", w = 1.5 }
 local LAYER, SPACE, ENTER = { kind = "layer", w = 2 }, { kind = "space", w = 6 }, { kind = "enter", w = 2 }
+-- Multi-line fields trade some space bar for a newline key.
+local LINE_ROW = { LAYER, { kind = "space", w = 4 }, { kind = "newline", w = 2 }, ENTER }
 local LAYOUTS = {
-    letters = { { "1234567890" }, { "qwertyuiop" }, { "asdfghjkl" }, { SHIFT, "zxcvbnm", BACK }, { LAYER, SPACE, ENTER } },
+    letters = { { "qwertyuiop" }, { "asdfghjkl" }, { SHIFT, "zxcvbnm", BACK }, { LAYER, SPACE, ENTER } },
     symbols = { { "1234567890" }, { "@#&*()-_=+" }, { "!?:;'\"/.," }, { "%$<>[]{}", { kind = "back", w = 2 } },
         { LAYER, SPACE, ENTER } },
-    -- Capitals and backspace only, for puzzles (Crossword).
+    -- Capitals and backspace only, for puzzles (Crossword); no alternates.
     puzzle = { { "QWERTYUIOP" }, { "ASDFGHJKL" }, { "ZXCVBNM", { kind = "back", w = 2 } } },
 }
+for _, name in ipairs{ "letters", "symbols" } do
+    local rows = { unpack(LAYOUTS[name]) }
+    rows[#rows] = LINE_ROW
+    LAYOUTS[name .. "_lines"] = rows
+end
+
+-- A long press on a letter types its alternate (shown small in the key's corner): digits on the top row, the
+-- symbols searches and questions use most below, so the symbols layer is rarely needed.
+local ALTS = {}
+do
+    local letters, alts = "qwertyuiopasdfghjklzxcvbnm", "1234567890@#&*-+=()?!'\",./"
+    for i = 1, #letters do ALTS[letters:sub(i, i)] = alts:sub(i, i) end
+end
 
 local function chars(s)
     local out = {}
@@ -30,7 +45,8 @@ for name, layout in pairs(LAYOUTS) do
         for _, part in ipairs(spec) do
             if type(part) == "string" then
                 for _, ch in ipairs(chars(part)) do
-                    row[#row + 1] = { kind = "char", ch = ch, w = 1, at = at }
+                    local alt = name:match("^letters") and ALTS[ch] or nil
+                    row[#row + 1] = { kind = "char", ch = ch, alt = alt, w = 1, at = at }
                     at = at + 1
                 end
             else
@@ -45,8 +61,10 @@ for name, layout in pairs(LAYOUTS) do
 end
 Keys.ROW_UNITS = 10
 
-function Keys.new(text, layer)
+-- multiline: the field takes newlines (a newline key on the bottom row).
+function Keys.new(text, layer, multiline)
     local self = setmetatable({}, Keys)
+    self.multiline = multiline or false
     self.chars = chars(text)
     self.cursor = #self.chars
     self.layer = layer or "letters"
@@ -54,7 +72,7 @@ function Keys.new(text, layer)
     return self
 end
 
-function Keys:rows() return ROWS[self.layer] end
+function Keys:rows() return ROWS[self.multiline and self.layer .. "_lines" or self.layer] or ROWS[self.layer] end
 function Keys:text() return table.concat(self.chars) end
 function Keys:slice(i, j) return table.concat(self.chars, "", i, j) end
 
@@ -82,10 +100,12 @@ function Keys:backspace()
     self.cursor = self.cursor - 1
 end
 
+local BLANK = { [" "] = true, ["\n"] = true }
+
 -- The word before the cursor and the spaces after it, like a held backspace on a phone.
 function Keys:deleteWord()
-    while self.cursor > 0 and self.chars[self.cursor] == " " do self:backspace() end
-    while self.cursor > 0 and self.chars[self.cursor] ~= " " do self:backspace() end
+    while self.cursor > 0 and BLANK[self.chars[self.cursor]] do self:backspace() end
+    while self.cursor > 0 and not BLANK[self.chars[self.cursor]] do self:backspace() end
 end
 
 function Keys:clear()
@@ -112,19 +132,94 @@ function Keys:press(key)
     local kind = key.kind
     if kind == "char" then self:type(key.ch)
     elseif kind == "space" then self:insert(" ")
+    elseif kind == "newline" then self:insert("\n")
     elseif kind == "back" then self:backspace()
     elseif kind == "shift" then self:tapShift()
     elseif kind == "layer" then self:switchLayer()
     elseif kind == "enter" then return "enter" end
 end
 
--- A long press: a letter types once in capitals, backspace takes a word, shift locks.
+-- A long press: a letter types its alternate (or itself in capitals without one), backspace takes a word, shift locks.
 function Keys:hold(key)
     local kind = key.kind
-    if kind == "char" then self:insert(key.ch:upper())
+    if kind == "char" then self:insert(key.alt or key.ch:upper())
     elseif kind == "back" then self:deleteWord()
     elseif kind == "shift" then self:lockShift()
     else return self:press(key) end
+end
+
+-- Wrapping for a multi-line field. measure(str) gives a string's width; w is the line width. Returns lines as
+-- { i, j }: chars i..j sit on the line (j = i - 1 when empty). A newline ends a line and belongs to neither; a
+-- space where a line wraps stays at the end of the earlier line; a word wider than a line is split by characters.
+function Keys.wrap(chars, measure, w)
+    local lines, n = {}, #chars
+    local start, x, p = 1, 0, 1
+    while p <= n do
+        local ch = chars[p]
+        if ch == "\n" then
+            lines[#lines + 1] = { start, p - 1 }
+            start, x, p = p + 1, 0, p + 1
+        elseif ch == " " then
+            x, p = x + measure(" "), p + 1
+        else
+            local q = p
+            while q < n and not BLANK[chars[q + 1]] do q = q + 1 end
+            local ww = measure(table.concat(chars, "", p, q))
+            if x + ww <= w then
+                x, p = x + ww, q + 1
+            elseif x > 0 then
+                lines[#lines + 1] = { start, p - 1 }
+                start, x = p, 0
+            else
+                -- A word wider than the line: as many characters as fit (at least one), the rest goes on.
+                local lo, hi = p, q
+                while lo < hi do
+                    local mid = math.ceil((lo + hi) / 2)
+                    if measure(table.concat(chars, "", p, mid)) <= w then lo = mid else hi = mid - 1 end
+                end
+                lines[#lines + 1] = { start, lo }
+                start, x, p = lo + 1, 0, lo + 1
+            end
+        end
+    end
+    lines[#lines + 1] = { start, n }
+    return lines
+end
+
+-- The line the cursor shows on: a cursor where a line wraps goes to the start of the next one.
+function Keys.lineOf(lines, cursor)
+    for l = #lines, 1, -1 do
+        if lines[l][1] - 1 <= cursor then return l end
+    end
+    return 1
+end
+
+-- The cursor positions on line l: from its start to its end, minus the wrap point that belongs to the next line.
+function Keys.lineSpan(lines, l)
+    local i, j = lines[l][1], lines[l][2]
+    local nxt = lines[l + 1]
+    if nxt and nxt[1] == j + 1 and j >= i then j = j - 1 end
+    return i - 1, j
+end
+
+-- The cursor position on line l nearest to x, where at(pos) is the x of a cursor at pos on that line.
+function Keys.nearest(lines, l, x, at)
+    local lo, hi = Keys.lineSpan(lines, l)
+    local best, dist = lo, math.huge
+    for pos = lo, hi do
+        local d = math.abs(at(pos) - x)
+        if d < dist then best, dist = pos, d end
+    end
+    return best
+end
+
+-- The first visible line of a field `rows` lines tall over `count` lines, moved as little as possible from
+-- `first` so that `line` (the cursor's) shows.
+function Keys.scroll(first, line, rows, count)
+    first = math.max(1, math.min(first or 1, count - rows + 1))
+    if line < first then return line end
+    if line > first + rows - 1 then return line - rows + 1 end
+    return first
 end
 
 return Keys

@@ -50,6 +50,13 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 9. DONE: Crossword app (`crossword/`: ipuz parser, 9 original bundled minis/midis plus the player's own .ipuz in
    `<data dir>/crosswords`, clue bar, kit letter keys, check/reveal/undo, per-puzzle progress, Shelf tile; kit got the
    `puzzle` key layout, `Keyboard:onKey` hook and the crossword icon).
+10. DONE: Last stock InputDialogs replaced. Keyboard got a multi-line mode (wrapping field that grows then scrolls,
+   tap-to-cursor, swipe to scroll, newline key; pure `Keys.wrap/lineOf/nearest/scroll` with tests), `layer`, and a
+   `choices` foldout (adjustments icon). Typewriter Save as, Claude opening prompt, relay, rename and compose
+   (model/effort/reply-length foldout; Long Send became Reply Article) use it. Shelf search results are a paper list
+   inside Shelf (`Library.search`), FileSearcher dropped. Keyboard restyled flat: one grid of cells split by thin
+   lines, no raised keys (Lukas, 2026-11-23); crossword's letter keys follow. Long press on a letter types its corner alternate (digits on Q..P, common
+   symbols below), so the letters layer dropped its numbers line.
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes

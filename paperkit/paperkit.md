@@ -13,17 +13,31 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
-- `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, allow_empty, onSubmit(text), onCancel() }`, a
-  Page for one line of input (KOReader's InputDialog replaced). Field under the bar (cursor; tap moves it to the
-  nearest gap, hold clears; x icon clears), keys at the bottom filling up to 60 units a row: numbers line, QWERTY
-  with shift and backspace, `?123`/`ABC` layer key, space, enter (icon `enter`, default search). Holds: a letter types
-  a capital, backspace deletes a word, shift locks (lines icon). Back cancels. It closes before calling
+- `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, layer, allow_empty, multiline, choices,
+  onSubmit(text, picked), onCancel() }`, a Page for text input (KOReader's InputDialog replaced). Field under the bar
+  (cursor; tap moves it to the nearest gap, hold clears; x icon clears), keys at the bottom filling up to 60 units a
+  row: QWERTY with shift and backspace (no numbers line: a long press on a letter types the alternate shown small
+  in its top right corner, Q..P = 1..0, A..L = @ # & * - + = ( ), Z..M = ? ! ' " , . /; the symbols layer keeps a
+  numbers line and the rarer symbols), `?123`/`ABC` layer key, space, enter (icon `enter`, default
+  search; `check` to save, `send` to send). `layer = "symbols"` starts on symbols (addresses). Keys are flat cells
+  of one grid split by thin lines (no raised buttons, shadows or gaps; each cell is its whole hit area; a shorter
+  row's end cells stretch to the edges while labels stay over their columns).
+  `multiline`: the field wraps words in normal-size text, grows a line at a time to as many lines as fit above the
+  keys (the keys keep one place, sized once to leave room for three lines), then scrolls to keep the cursor's line
+  in view; a tap moves the cursor to the nearest gap on the tapped line, an up or down swipe on the field moves it a
+  field's height of lines; the bottom row trades some space bar for a newline key (`corner-down-left`).
+  `choices = { { key, label, options = { {id, text} }, value } }`: an `adjustments` icon at the bar's right opens a
+  foldout with a row of buttons per choice (the picked one inverted; stays open while picking, a tap outside closes
+  it); `onSubmit` gets the picks as `{ [key] = id }` (Claude chat's compose: model, effort, reply length). Holds: a letter types
+  its alternate (a capital where it has none), backspace deletes a word, shift locks (lines icon). Back cancels. It closes before calling
   `onSubmit`, so the callback can show the next screen or reopen it (Shelf's send code does on a wrong code).
   Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the
   diff sends only the changed pixels: a letter is one small UI refresh of the field; shift or a layer change
   refreshes each changed key label separately, nothing else.
 - `paper/keys.lua`: the keyboard's layouts and editing state (UTF-8 characters, cursor, layer, shift), no KOReader
-  requires; `luajit paperkit/keys_logic_test.lua`.
+  requires; `luajit paperkit/keys_logic_test.lua`. `Keys.new(text, layer, multiline)`; the multi-line field's pure
+  parts: `Keys.wrap(chars, measure, w)` (lines as char ranges; newlines end lines, a wrap space hangs on the earlier
+  line, an overlong word splits by characters), `lineOf`, `lineSpan`, `nearest` (tap to cursor) and `scroll`.
   `Keys.new(text, "puzzle")` is capitals plus backspace only. Another page can draw the keys: set `page.keys`,
   `page.paintKey = Keyboard.paintKey` and `page:onKey(key, hold)`, then `Keyboard.paintKeys(page, bb, top)` (Crossword).
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing

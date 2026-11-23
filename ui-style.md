@@ -19,7 +19,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 ## Look
 - Paper cuts: no rounded corners.
 - One line weight everywhere (borders, ticks, icon strokes). Inside icons and patterns, stroke width equals the gaps and padding.
-- Buttons look raised: a solid bottom shadow exactly as wide as the button.
+- Buttons look raised: a solid bottom shadow exactly as wide as the button. Keyboards are the exception: flat cells of one grid split by thin lines, no shadows or gaps, so every cell is all hit area.
 - Sliders: dotted ticks inside the bar at line weight, white over the fill, every 10 or 20 %; a solid tick per state when there are few states.
 - Toggles: slide switches marked I and O.
 - Colour on a greyscale screen: patterns (blank, dots, hatch, solid), never gradients.
@@ -37,7 +37,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Long press: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotations where they fit.
 - Never frozen, never silent: every input is acknowledged. Long jobs run off the UI thread and show their state (changing icon, bar or toast). Network failures fall back to a simple substitute, get logged and shown, and never freeze or crash.
 - LED (RGB): red for errors, orange for autonomous dev traffic, faint green while charging, a periodic green blink when full, cyan for downloads, blue for sync.
-- Own shared keyboard, never KOReader's: numbers (one compact line), letters (QWERTY) or full; big simple keys for imprecise touch.
+- Own shared keyboard, never KOReader's: letters (QWERTY, digits and common symbols on a long press, shown small in each key's corner) or full; big simple keys for imprecise touch, drawn as a flat grid. Long text gets the multi-line field (wraps, grows, scrolls; newline key); extra choices for the text (model, effort) sit in a foldout behind the bar's adjustments icon.
 - Play to e-ink's strengths: avoid real-time motion. When motion is needed, fake fluidity with style and predictive, smoothed touch. Use one-pass A2 animations: letter-by-letter text, a noise dissolve, ripples, random time offsets.
 - Content text is selectable like a book: copy, highlight, dictionary, Claude explain.
 - Themed apps are built from their own elements (Minesweeper: the game's mine is the icon and title; buttons look like cells).

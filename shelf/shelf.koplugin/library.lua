@@ -218,6 +218,22 @@ function Library.sort(books, mode)
     table.sort(books, mode == "new" and byNew or byRead)
 end
 
+--- Books whose title, author or file name hold every word of query (any case), in the given order.
+function Library.search(books, query)
+    local words = {}
+    for word in util.stringLower(query):gmatch("%S+") do words[#words + 1] = word end
+    local found = {}
+    for _, book in ipairs(books) do
+        local hay = util.stringLower(table.concat({ book.title or "", book.author or "", book.path:match("[^/]*$") }, " "))
+        local all = true
+        for _, word in ipairs(words) do
+            if not hay:find(word, 1, true) then all = false break end
+        end
+        if all then found[#found + 1] = book end
+    end
+    return found
+end
+
 --- percent (0..1) or nil when never opened; finished true when marked complete.
 function Library.progress(path)
     local info = BookList.getBookInfo(path)

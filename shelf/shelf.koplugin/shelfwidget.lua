@@ -69,6 +69,8 @@ local LEVEL_SECONDS = 1.5
 -- Scaling was most of the shelf's paint time (about 140 ms a page).
 -- The last bookdrop key outlives the widget, so reopening Send keeps its code (the server allows 3 live keys per IP).
 local send_key = nil
+-- The last search, offered again the next time the keyboard opens.
+local last_query = nil
 
 local scaled_covers = {} -- "path|w|h" -> { bb, used }
 local cover_uses = 0
@@ -208,6 +210,13 @@ function ShelfWidget:kitArea(w, h, paint, inert)
         for _, t in ipairs(area.rects) do
             if Kit.hit(t.r, ges.pos.x, ges.pos.y) then return t.tap() end
         end
+    end, hold = function(ges)
+        for _, t in ipairs(area.rects) do
+            if t.book and Kit.hit(t.r, ges.pos.x, ges.pos.y) then
+                self:showBookMenu(t.book)
+                return true
+            end
+        end
     end })
     return area
 end
@@ -235,7 +244,7 @@ end
 -- popups; the leaf shows power save. Library adds the sort and view icons.
 function ShelfWidget:buildHeader()
     local k = self.kit
-    local home = not (self.show_apps or self.show_send or self.show_folders)
+    local home = not (self.show_apps or self.show_send or self.show_folders or self.search)
     local icons, taps = {}, {}
     local function action(icon, tap)
         icons[#icons + 1] = icon
@@ -254,7 +263,7 @@ function ShelfWidget:buildHeader()
         action(view[2], function() self:cycleView() end)
     end
     local title = self.show_send and "Send" or self.show_apps and "Apps"
-        or self.show_folders and self:folderTitle() or "Library"
+        or self.show_folders and self:folderTitle() or self.search and "“" .. self.search.query .. "”" or "Library"
     return self:kitArea(self.width, k:px(Kit.TOPBAR), function(bb)
         local bar = k:topBar(bb, title, icons, { back = not home, menu = "settings" })
         local list = {
@@ -266,6 +275,7 @@ function ShelfWidget:buildHeader()
             list[#list + 1] = { r = bar.back, tap = function()
                 if self.show_send then self:closeSend()
                 elseif self.show_folders then self:folderUp()
+                elseif self.search then self:closeSearch()
                 else self:showLibrary() end
             end }
         end
@@ -769,6 +779,48 @@ function ShelfWidget:buildFolders(body_h)
     end)
 end
 
+-- Search results: one row per book (title over author, progress at the right), a page at a time; tap opens, hold
+-- shows the book menu. Back or a swipe east from the first page returns to the library.
+function ShelfWidget:buildResults(body_h)
+    local k = self.kit
+    local G, row_h = k:px(Kit.G), k:px(48)
+    local books = self.search.books
+    local per_page = math.max(1, math.floor((body_h - G) / row_h))
+    self.page_count = math.max(1, math.ceil(#books / per_page))
+    self.page = math.min(math.max(1, self.page), self.page_count)
+    local first = (self.page - 1) * per_page + 1
+    local last = math.min(#books, first + per_page - 1)
+    return self:kitArea(self.width, body_h, function(bb, _, y)
+        local list = {}
+        if #books == 0 then
+            k:text(bb, "No books match", "normal", math.floor(self.width / 2), y + math.floor(body_h / 3), "middle")
+            return list
+        end
+        local ic = k:px(20)
+        for i = first, last do
+            local book = books[i]
+            local ry = y + (i - first) * row_h
+            k:icon(bb, "book-open", G, ry + math.floor((row_h - ic) / 2), ic)
+            local percent, finished = Library.progress(book.path)
+            local meta_w = 0
+            if finished then
+                k:icon(bb, "check", self.width - G - ic, ry + math.floor((row_h - ic) / 2), ic)
+                meta_w = ic + G
+            elseif percent then
+                meta_w = k:text(bb, percentText(percent), "small", self.width - G, ry + k:px(27), "end") + G
+            end
+            local nx = G + ic + k:px(8)
+            local tw = self.width - G - meta_w - nx
+            k:text(bb, k:fit(book.title or "", "subtitle", tw), "subtitle", nx, ry + k:px(22))
+            if book.author then k:text(bb, k:fit(book.author, "small", tw), "small", nx, ry + k:px(38)) end
+            bb:paintRect(G, ry + row_h - k.line, self.width - 2 * G, k.line, BLACK)
+            list[#list + 1] = { r = { x = 0, y = ry, w = self.width, h = row_h }, book = book,
+                tap = function() self:openBook(book) end }
+        end
+        return list
+    end)
+end
+
 -- Raised app tiles, three a row.
 function ShelfWidget:buildApps()
     local apps = {}
@@ -904,7 +956,7 @@ function ShelfWidget:rebuild()
     self:scheduleClock()
     local covers = self.view == "covers"
     local top = VerticalGroup:new{ align = "left", header }
-    if self.show_apps or self.show_folders then
+    if self.show_apps or self.show_folders or self.search then
         -- No hero or strip.
     elseif covers then
         local hero = self:buildHero()
@@ -924,6 +976,8 @@ function ShelfWidget:rebuild()
     local body
     if self.show_folders then
         body = self:buildFolders(body_h)
+    elseif self.search then
+        body = self:buildResults(body_h)
     elseif self.show_send then
         body = self:buildSend()
     elseif self.show_apps then
@@ -1009,6 +1063,7 @@ function ShelfWidget:onHold(_, ges)
             self:showBookMenu(hit.book)
             return true
         end
+        if hit.hold and d and d.x and ges.pos:intersectWith(d) and hit.hold(ges) then return true end
     end
     return true
 end
@@ -1117,6 +1172,14 @@ function ShelfWidget:onSwipe(_, ges)
         if dir == "east" then self:showLibrary() end
         return true
     end
+    if self.search then
+        if dir == "west" and self.page < self.page_count then self.page = self.page + 1
+        elseif dir == "east" and self.page > 1 then self.page = self.page - 1
+        elseif dir == "east" then self:closeSearch() return true
+        else return true end
+        self:refresh()
+        return true
+    end
     if self.show_folders then
         if dir == "west" and self.page < self.page_count then self.page = self.page + 1
         elseif dir == "east" and self.page > 1 then self.page = self.page - 1
@@ -1223,9 +1286,9 @@ end
 function ShelfWidget:showFolders()
     if self.show_folders then return end
     self:stopSend()
-    self.show_apps, self.show_send, self.show_folders = false, false, true
+    if not self.search then self.library_page = self.page end
+    self.show_apps, self.show_send, self.show_folders, self.search = false, false, true, nil
     self.folder = self.folder or self.root
-    self.library_page = self.page
     self.page = 1
     self:refresh()
 end
@@ -1245,19 +1308,29 @@ end
 
 -- Our keyboard, then KOReader's file search over the whole library (titles and authors too where cover browser has them).
 function ShelfWidget:showSearch()
-    local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
-    local searcher = self.ui.filesearcher
     Keyboard.ask{
         title = "Search books",
         hint = "Title or author",
-        text = FileSearcher.search_string,
-        onSubmit = function(text)
-            FileSearcher.search_string = text
-            FileSearcher.search_path = self.root
-            searcher.include_metadata = self.ui.coverbrowser ~= nil
-            require("ui/trapper"):wrap(function() searcher:doSearch() end)
-        end,
+        text = self.search and self.search.query or last_query,
+        onSubmit = function(text) self:showResults(text) end,
     }
+end
+
+-- Results are matched in the library already loaded (title, author, file name), so they show at once.
+function ShelfWidget:showResults(query)
+    last_query = query
+    self:stopSend()
+    if not self.search then self.library_page = self.page end
+    self.show_apps, self.show_folders = false, false
+    self.search = { query = query, books = Library.search(self.books, query) }
+    self.page = 1
+    self:refresh()
+end
+
+function ShelfWidget:closeSearch()
+    self.search = nil
+    self.page = self.library_page or 1
+    self:refresh()
 end
 
 function ShelfWidget:showHistory()
@@ -1265,6 +1338,7 @@ function ShelfWidget:showHistory()
 end
 
 function ShelfWidget:showLibrary()
+    if self.search and not (self.show_apps or self.show_folders) then return self:closeSearch() end
     if not (self.show_apps or self.show_folders) then return end
     self:stopSend()
     if self.show_folders then self.page = self.library_page or 1 end
@@ -1275,7 +1349,8 @@ end
 function ShelfWidget:showApps()
     if self.show_apps and not self.show_send then return end
     self:stopSend()
-    self.show_folders = false
+    if self.search then self.page = self.library_page or 1 end
+    self.show_folders, self.search = false, nil
     self.show_apps = true
     self:refresh()
 end
