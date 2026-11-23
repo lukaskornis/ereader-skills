@@ -54,6 +54,8 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   it; a still hold still types the alternate. `learn = true` (prose fields: Claude prompts and rename, Typewriter,
   book searches; not codes or addresses) adds the submitted text's alphabetic words to the personal list
   (`paper_swipe_words`).
+  `secret = true` (Wi-Fi passwords): the field draws a dot per character, an eye icon button left of clear shows the
+  text (struck eye hides it again), and swipe typing is off.
   Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the
   diff sends only the changed pixels: a letter is one small UI refresh of the field; shift or a layer change
   refreshes each changed key label separately, nothing else.
@@ -68,6 +70,24 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   still reaches the screen below. `buttons = { { label, fn } }` adds a row of accent buttons and makes it modal: a
   button closes it, then runs fn; a tap outside closes it. `t:set(text, timeout)` repaints it in place (progress);
   `t:close()`. Rows are `Page.drawCard`'s. Confirms of a row action stay inline in the row (Books' trash), not here.
+- `paper/networks.lua`: `Networks.show()`, the Wi-Fi network list (KOReader's NetworkSetting replaced), opened by the
+  Wi-Fi card's Networks row. Header: what the list is doing ("5 networks", "Scanning…", "Wi-Fi is off") and a Scan
+  accent button (refresh icon; dotted while scanning). One row per name (the strongest access point): signal bars
+  (`wifi-0`..`wifi`), name, then fixed slots: a check on the connected one, "Saved" on a known one, the join's progress
+  ("Connecting…", "Authenticating…", "Getting an address…") on the joining row only, and a lock when secured. Connected
+  first, then strongest, then by name; a footer pager and left/right swipes past one page. A tap joins: open and saved
+  networks at once, an unknown secured one opens `Keyboard.ask{ secret = true }` (WPA: 8+ characters, else it reopens
+  with a toast), WEP gets a toast. The result is a toast; a typed password that fails is not kept. A hold on a saved or
+  connected row puts a trash icon button at its right, which asks Forget + x in the same row (forget disconnects a
+  connected one). The device work sits behind `Networks.backend` (`on`, `scan`, `connect`, `forget`): KOReader's
+  `NetworkMgr` (`getNetworkList`, `authenticateNetwork`, `obtainIP`, `saveNetwork`, `deleteNetwork`,
+  `disconnectNetwork`; their own InfoMessages swallowed and shown in the row instead). Those calls block like
+  KOReader's own list; the row paints its state first. On the emulator set `Networks.backend = Networks.fake(list,
+  { [ssid] = password }, delay)`. With Wi-Fi off, `Page.showNetworks` lets KOReader turn it on (scan, join a saved
+  network) and, for that one call, maps its list module to this page, which then opens with that scan.
+- `paper/netlist.lua`: the list's pure parts, no KOReader requires; `luajit paperkit/netlist_test.lua`. `rows(scan)`
+  (one per name, hidden dropped, sorted), `bars(quality)` 0-3 (NetworkManager's steps, the two weakest merged),
+  `icon`, `secured(flags)`, `known`, `action(net)` (connect, password, unsupported, connected), `markConnected`.
 - `paper/keys.lua`: the keyboard's layouts and editing state (UTF-8 characters, cursor, layer, shift), no KOReader
   requires; `luajit paperkit/keys_logic_test.lua`. `Keys.new(text, layer, multiline)`; the multi-line field's pure
   parts: `Keys.wrap(chars, measure, w)` (lines as char ranges; newlines end lines, a wrap space hangs on the earlier
@@ -123,7 +143,7 @@ each minute boundary (one scheduled task, dropped on suspend, rescheduled on res
 `NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A repaint only happens while the page is on top.
 Indicator cards: a tap on the clock, Wi-Fi or battery (`topBar` returns `clock`, `wifi`, `battery` rects) drops a
 raised paper card from under the bar at the right: clock = time, date, uptime (from `/proc/uptime`, hidden where
-missing); Wi-Fi = Wi-Fi with an I/O slide toggle and a Networks row (KOReader's scan list) on readers with a Wi-Fi
+missing); Wi-Fi = Wi-Fi with an I/O slide toggle and a Networks row (the kit's Networks page, `paper/networks.lua`) on readers with a Wi-Fi
 toggle (the emulator has none), and the network name, "Not connected" or "Off"; battery = charge %, Charging / Full /
 On battery, and a ticked bar; light (opened by an app's sun action, Shelf) = brightness and warmth bars, tap or drag
 sets them. Another indicator tap switches cards, the same one or any tap outside closes it; while open the body takes

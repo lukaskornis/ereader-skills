@@ -25,6 +25,7 @@ local Keyboard = Page:extend{
     allow_empty = false,
     multiline = false,
     learn = false,    -- prose fields: submitted words join the personal swipe list (not codes or addresses)
+    secret = false,   -- passwords: the field shows dots, an eye button beside it shows the text; no swipe typing
     choices = nil,
     onSubmit = nil,
     onCancel = nil,
@@ -270,19 +271,31 @@ end
 function Keyboard:paintField(bb, x, y, w, h)
     local k, keys = self.kit, self.keys
     local G = k:px(Kit.G)
+    local right = x + w
     w = w - h - G
+    self:paintClear(bb, right - h, y, h)
+    if self.secret then
+        -- Show/hide sits left of clear: an eye while hidden, a struck eye while shown.
+        w = w - h - G
+        self:target(k:iconButton(bb, right - 2 * h - G, y, h, h, self.shown and "eye-off" or "eye"),
+            function() self.shown = not self.shown end)
+    end
     k:box(bb, x, y, w, h)
-    self:paintClear(bb, x + w + G, y, h)
     local role = "subtitle"
+    -- A hidden secret measures and draws a dot per character.
+    local slice = Keys.slice
+    if self.secret and not self.shown then
+        slice = function(_, i, j) return string.rep("\226\128\162", math.max(0, j - i + 1)) end
+    end
     local baseline = y + math.floor(h / 2 + k:px(Kit.SIZES[role] * 0.35))
     local x0, fw = x + G, w - 2 * G
     local n = #keys.chars
     local cur = keys.cursor
     local first, last = 1, cur
-    while first <= cur and k:textWidth(keys:slice(first, cur), role) > fw do first = first + 1 end
-    while last < n and k:textWidth(keys:slice(first, last + 1), role) <= fw do last = last + 1 end
-    k:text(bb, keys:slice(first, last), role, x0, baseline)
-    local cx = x0 + k:textWidth(keys:slice(first, cur), role)
+    while first <= cur and k:textWidth(slice(keys, first, cur), role) > fw do first = first + 1 end
+    while last < n and k:textWidth(slice(keys, first, last + 1), role) <= fw do last = last + 1 end
+    k:text(bb, slice(keys, first, last), role, x0, baseline)
+    local cx = x0 + k:textWidth(slice(keys, first, cur), role)
     local ch = k:px(Kit.SIZES[role] * 1.1)
     bb:paintRect(cx, baseline - k:px(Kit.SIZES[role] * 0.85), k.line, ch, Kit.BLACK)
     if n == 0 and self.hint ~= "" then
@@ -291,7 +304,7 @@ function Keyboard:paintField(bb, x, y, w, h)
     self:target({ x = x, y = y, w = w, h = h }, function(tx)
         local best, dist = first - 1, math.huge
         for i = first - 1, last do
-            local d = math.abs(x0 + k:textWidth(keys:slice(first, i), role) - tx)
+            local d = math.abs(x0 + k:textWidth(slice(keys, first, i), role) - tx)
             if d < dist then best, dist = i, d end
         end
         keys:moveTo(best)
@@ -381,7 +394,7 @@ end
 
 function Keyboard:swipeKey(x, y)
     local grid = self.key_grid
-    if not grid or self.keys.layer ~= "letters" or self.choices_open or self.card then return end
+    if not grid or self.secret or self.keys.layer ~= "letters" or self.choices_open or self.card then return end
     for _, c in ipairs(grid.cells) do
         if c.key.kind == "char" and Kit.hit(c.r, x, y) then return c end
     end

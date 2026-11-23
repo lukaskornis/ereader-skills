@@ -248,14 +248,23 @@ function Page.toggleWifi(done)
     if NetworkMgr:isWifiOn() then NetworkMgr:disableWifi(done, true) else NetworkMgr:enableWifi(done, true) end
 end
 
--- KOReader's network list (its scan, shown even when already connected); turns Wi-Fi on first when it is off.
+-- The paper Networks page (paper/networks.lua). When Wi-Fi is off, KOReader turns it on, scans and joins a saved
+-- network, then shows its network list with that scan: for that one call its list module is the paper page.
 function Page.showNetworks(done)
+    local Networks = require("paper.networks")
     if NetworkMgr:isWifiOn() then
-        NetworkMgr.wifi_toggle_long_press = true
-        NetworkMgr:reconnectOrShowNetworkMenu(done, true)
-    else
-        NetworkMgr:toggleWifiOn(done, true, true)
+        Networks.show()
+        return
     end
+    local MODULE = "ui/widget/networksetting"
+    local stock = package.loaded[MODULE]
+    package.loaded[MODULE] = { new = function(_, o)
+        return Networks:new{ list = o.network_list, done = o.connect_callback }
+    end }
+    NetworkMgr.wifi_toggle_long_press = true
+    local ok, err = pcall(NetworkMgr.toggleWifiOn, NetworkMgr, done, true, true)
+    package.loaded[MODULE] = stock
+    if not ok then error(err) end
 end
 
 function Page:scheduleClock()

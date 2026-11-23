@@ -9,7 +9,7 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Any choice whose states exclude each other (bottom nav, model, effort, reply length, sort, language, layout, font) is ONE kit switch: one frame with one raised shadow under the whole switch, the options as segments (icons or words), the current one inverted. Never separate buttons for it.
 - Foldouts (settings menus) and search are not places: their icon goes at the very right of the top bar, not in the bottom nav. Left and right swipes move between neighbouring places once a screen has no more pages.
 - Top bar icons: one stroke weight (1.5 on the 24 grid), one size (20 units), one gap between every item and a small one only between an icon and its own number.
-- Kit parts: top bar, raised button, accent button, icon button, switch, app tile, app tile, bar with ticks, stepper (− bar +), slide toggle, scene tile, ramp patterns, text on a baseline, icons, keyboard (`Keyboard.ask`), time picker (`TimePick.ask`), toast and small button card (`Toast.show`).
+- Kit parts: top bar, raised button, accent button, icon button, switch, app tile, app tile, bar with ticks, stepper (− bar +), slide toggle, scene tile, ramp patterns, text on a baseline, icons, keyboard (`Keyboard.ask`), time picker (`TimePick.ask`), Wi-Fi network list (`Networks.show`), toast and small button card (`Toast.show`).
 
 ## Grid and spacing
 - One spacing unit G (12 units on a 351-unit-wide screen). The page margin is G on all four sides. Gaps between elements are G; 2G or 3G splits categories.
