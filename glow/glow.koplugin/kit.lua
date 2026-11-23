@@ -216,11 +216,11 @@ function Kit.hit(r, x, y)
     return r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
 end
 
--- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, live_r, tap, hold, step, drag }.
+-- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, band, tap, hold, step, drag }.
 -- step(n) moves a value by n: a tap steps once, rapid taps step bigger, a hold repeats faster and faster.
 -- drag(x) sets a value from the finger: it starts on touch and follows the finger, even off the control, until it lifts.
--- live_r is the rect that can change while the control moves (bar and value, not the buttons); with it, moves
--- refresh only the pixels that changed (see inputRefresh), without it the whole widget refreshes.
+-- Every repaint after an input refreshes only the pixels that changed (see inputRefresh); band (a rect, full
+-- width) is the rows a moving control can change, which keeps its frames cheap.
 local FAST_TAP_S = 0.4
 local REPEAT_FIRST_S, REPEAT_MIN_S, REPEAT_SPEEDUP = 0.4, 0.05, 0.8
 
@@ -263,70 +263,122 @@ end
 
 local ffi = require("ffi")
 local BB8 = 1
--- Columns closer than this merge into one refresh; each ioctl costs more than a few extra pixels.
+-- Changed pixels closer than this merge into one refresh; each ioctl costs more than a few extra pixels.
 local GAP = 16
+-- Anti-aliased text has grey pixels that A2 can't show; while a control moves they refresh properly this often.
+local GREY_S = 0.4
 
--- Moving controls refresh like Paint: the widget repaints straight into the screen, the control's live rect is
--- compared byte by byte with how it was, and only the boxes of pixels that changed refresh with A2. Pixels that
--- did not change are never driven, so nothing around the moving part flickers or goes stale.
+local function union(a, b)
+    if not a then return b end
+    local x, y = math.min(a.x, b.x), math.min(a.y, b.y)
+    return { x = x, y = y, w = math.max(a.x + a.w, b.x + b.w) - x, h = math.max(a.y + a.h, b.y + b.h) - y }
+end
+
+-- Boxes of pixels that differ between the shadow and the screen, in 8-pixel words: rows split into runs at
+-- gaps, then each run's words into boxes at gaps. Calls emit(x, y, w, h, grey) per box.
+local function diffBoxes(shadow, base, stride, wpr, rows, cols, emit)
+    local old64, new64 = ffi.cast("uint64_t *", shadow), ffi.cast("uint64_t *", base)
+    local stride64 = stride / 8
+    local row = 0
+    while row < rows do
+        -- Find the next run of changed rows.
+        local y0, y1, gap = -1, -1, 0
+        while row < rows do
+            local o, n, changed = old64 + row * wpr, new64 + row * stride64, false
+            for c = 0, wpr - 1 do
+                if o[c] ~= n[c] then changed = true; break end
+            end
+            if changed then
+                if y0 < 0 then y0 = row end
+                y1, gap = row, 0
+            elseif y0 >= 0 then
+                gap = gap + 1
+                if gap > GAP then break end
+            end
+            row = row + 1
+        end
+        if y0 < 0 then return end
+        for c = 0, wpr - 1 do cols[c] = 0 end
+        for r = y0, y1 do
+            local o, n = old64 + r * wpr, new64 + r * stride64
+            for c = 0, wpr - 1 do
+                if o[c] ~= n[c] then cols[c] = 1 end
+            end
+        end
+        local c = 0
+        while c < wpr do
+            if cols[c] == 1 then
+                local x0, x1, cgap = c, c, 0
+                c = c + 1
+                while c < wpr and cgap <= GAP / 8 do
+                    if cols[c] == 1 then x1, cgap = c, 0 else cgap = cgap + 1 end
+                    c = c + 1
+                end
+                -- Grey: any byte in the new box that is neither black nor white.
+                local grey = false
+                local px = ffi.cast("uint8_t *", base)
+                for r = y0, y1 do
+                    local p = px + r * stride + 8 * x0
+                    for i = 0, 8 * (x1 - x0 + 1) - 1 do
+                        local v = p[i]
+                        if v ~= 0 and v ~= 255 then grey = true; break end
+                    end
+                    if grey then break end
+                end
+                emit(8 * x0, y0, 8 * (x1 - x0 + 1), y1 - y0 + 1, grey)
+            else
+                c = c + 1
+            end
+        end
+    end
+end
+
+-- Every repaint goes straight into the screen and refreshes only the pixels that changed, like Paint: the whole
+-- screen is compared with how it was, 8 pixels at a time, so no rect can miss a changed pixel and unchanged ones
+-- are never driven (no flicker). Black-and-white boxes refresh with A2, the fastest waveform. Grey boxes (text)
+-- refresh with the UI waveform; while a control moves they get A2 at once and the UI waveform every GREY_S.
 function Kit.Input:inputRefresh(h)
     if self.closed then return end
-    local r = h and h.live_r
-    if not r then
+    local bb = Screen.bb
+    if bb:getType() ~= BB8 or bb:getRotation() ~= 0 or bb.stride % 8 ~= 0 then
         UIManager:setDirty(self, "fast")
         return
     end
-    local bb = Screen.bb
-    if bb:getType() ~= BB8 or bb:getRotation() ~= 0 then
-        self:paintTo(bb, 0, 0)
-        Screen:refreshA2(r.x, r.y, r.w, r.h)
-        return
+    -- A moving control only changes its own band of rows, which keeps a frame cheap; taps diff the whole screen.
+    local stride, top, rows = bb.stride, 0, bb:getHeight()
+    local band = h and h.band
+    if band then top, rows = math.max(0, band.y), math.min(band.h, bb:getHeight() - math.max(0, band.y)) end
+    local wpr = math.floor(bb:getWidth() / 8)
+    if not self.input_shadow then
+        self.input_shadow = ffi.new("uint8_t[?]", wpr * 8 * bb:getHeight())
+        self.input_cols = ffi.new("uint8_t[?]", wpr)
     end
-    -- Compared 8 pixels at a time, so the rect is widened to 8-pixel words.
-    local x8 = r.x - r.x % 8
-    r = { x = x8, y = r.y, w = math.ceil((r.x + r.w - x8) / 8) * 8, h = r.h }
-    local stride, size = bb.stride, r.w * r.h
-    if not self.input_shadow or self.input_shadow_n < size then
-        self.input_shadow, self.input_shadow_n = ffi.new("uint8_t[?]", size), size
-        self.input_cols = ffi.new("int16_t[?]", 2 * bb:getWidth())
-    end
-    local shadow, base = self.input_shadow, ffi.cast("uint8_t *", bb.data)
-    for row = 0, r.h - 1 do ffi.copy(shadow + row * r.w, base + (r.y + row) * stride + r.x, r.w) end
+    local shadow, base = self.input_shadow, ffi.cast("uint8_t *", bb.data) + top * stride
+    for r = 0, rows - 1 do ffi.copy(shadow + r * wpr * 8, base + r * stride, wpr * 8) end
     self:paintTo(bb, 0, 0)
-    -- Per 8-pixel column, the first and last changed row; -1 when the column is unchanged.
-    local words = r.w / 8
-    local top, bottom = self.input_cols, self.input_cols + bb:getWidth()
-    for c = 0, words - 1 do top[c] = -1 end
-    for row = 0, r.h - 1 do
-        local old = ffi.cast("uint64_t *", shadow + row * r.w)
-        local new = ffi.cast("uint64_t *", base + (r.y + row) * stride + r.x)
-        for c = 0, words - 1 do
-            if old[c] ~= new[c] then
-                if top[c] < 0 then top[c] = row end
-                bottom[c] = row
+    local moving = self:inputBusy()
+    diffBoxes(shadow, base, stride, wpr, rows, self.input_cols, function(x, y, w, h, grey)
+        y = y + top
+        if not grey then
+            Screen:refreshA2(x, y, w, h)
+        elseif moving then
+            Screen:refreshA2(x, y, w, h)
+            self.input_grey = union(self.input_grey, { x = x, y = y, w = w, h = h })
+            if not self.input_grey_due then
+                self.input_grey_due = function() self:inputGrey() end
+                UIManager:scheduleIn(GREY_S, self.input_grey_due)
             end
-        end
-    end
-    local c = 0
-    while c < words do
-        if top[c] >= 0 then
-            local x0, x1, y0, y1, gap = c, c, top[c], bottom[c], 0
-            c = c + 1
-            while c < words and gap <= GAP / 8 do
-                if top[c] >= 0 then
-                    x1, gap = c, 0
-                    if top[c] < y0 then y0 = top[c] end
-                    if bottom[c] > y1 then y1 = bottom[c] end
-                else
-                    gap = gap + 1
-                end
-                c = c + 1
-            end
-            Screen:refreshA2(r.x + 8 * x0, r.y + y0, 8 * (x1 - x0 + 1), y1 - y0 + 1)
         else
-            c = c + 1
+            Screen:refreshUI(x, y, w, h)
         end
-    end
+    end)
+end
+
+function Kit.Input:inputGrey()
+    if self.input_grey_due then UIManager:unschedule(self.input_grey_due) end
+    local r = self.input_grey
+    self.input_grey, self.input_grey_due = nil, nil
+    if r and not self.closed then Screen:refreshUI(r.x, r.y, r.w, r.h) end
 end
 
 function Kit.Input:inputBusy() return self.input_drag ~= nil or self.input_repeat ~= nil end
@@ -342,6 +394,7 @@ function Kit.Input:inputStop()
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
     self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
+    self:inputGrey()
 end
 
 function Kit.Input:onTouch(_, ges)
