@@ -74,7 +74,9 @@ function Replay.schedule(events, done)
 end
 
 -- Counts screen refreshes while inputs play: frames (inputRefresh calls of the top widget), A2 and UI refreshes,
--- refreshes over a still-live one (A2 < 120 ms, UI < 450 ms) and blocking waits. stop() unhooks and returns the line.
+-- refreshes over a still-live one and blocking waits. Live times are the panel's real ones from `ink probe waveform`
+-- (else the Aura One's: A2 190, UI 261, flash 600, A2 waking from 1 s idle 326 ms); a refresh sent over a live one
+-- leaves trails, and a guessed time hid them once. stop() unhooks and returns the line.
 function Replay.count()
     local time = require("ui/time")
     local S = require("device").screen
@@ -82,24 +84,26 @@ function Replay.count()
     local top = UIManager._window_stack[#UIManager._window_stack].widget
     local own_refresh = rawget(top, "inputRefresh")
     local n = { frames = 0, a2 = 0, ui = 0, flash = 0, overA2 = 0, overUI = 0, waits = 0, waitms = 0 }
-    local live = {}
-    local function note(kind, x, y, w, h)
+    local ms = _G.INK_WAVEFORM_MS or { a2 = 190, ui = 261, flash = 600, wake = 326 }
+    local live, last_end = {}, 0
+    local function note(kind, x, y, w, h, wave)
         local now = time.to_ms(time.now())
         for i = #live, 1, -1 do
             local r = live[i]
-            local age = now - r.t
-            if age >= 450 then
+            if r.till <= now then
                 table.remove(live, i)
             elseif x < r.x + r.w and r.x < x + w and y < r.y + r.h and r.y < y + h then
-                if r.kind == "ui" then n.overUI = n.overUI + 1 elseif age < 120 then n.overA2 = n.overA2 + 1 end
+                if r.kind == "ui" then n.overUI = n.overUI + 1 else n.overA2 = n.overA2 + 1 end
             end
         end
-        table.insert(live, { kind = kind, t = now, x = x, y = y, w = w, h = h })
+        local dur = (kind == "a2" and now - last_end > 1000) and ms.wake or ms[wave]
+        last_end = math.max(last_end, now + dur)
+        table.insert(live, { kind = kind, till = now + dur, x = x, y = y, w = w, h = h })
         n[kind] = n[kind] + 1
     end
-    S.refreshA2 = function(s, x, y, w, h) note("a2", x, y, w, h); return real.a2(s, x, y, w, h) end
-    S.refreshUI = function(s, x, y, w, h) note("ui", x, y, w, h); return real.ui(s, x, y, w, h) end
-    S.refreshFlashUI = function(s, x, y, w, h) note("ui", x, y, w, h); n.flash = n.flash + 1; return real.flash(s, x, y, w, h) end
+    S.refreshA2 = function(s, x, y, w, h) note("a2", x, y, w, h, "a2"); return real.a2(s, x, y, w, h) end
+    S.refreshUI = function(s, x, y, w, h) note("ui", x, y, w, h, "ui"); return real.ui(s, x, y, w, h) end
+    S.refreshFlashUI = function(s, x, y, w, h) note("ui", x, y, w, h, "flash"); n.flash = n.flash + 1; return real.flash(s, x, y, w, h) end
     S.refreshWaitForLast = function(s)
         local t = time.now()
         real.wait(s)

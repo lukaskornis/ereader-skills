@@ -20,7 +20,7 @@ Usage: ink [-d DEVICE] <command> [args]
   open NAME                    open a plugin's main window (its open()), from the file manager or a book
   replay FILE [--count]        play inputs from `inputs --out` in real time; --count prints frames, A2/UI refreshes, overlaps, waits
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
-  probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack (one line of state)
+  probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack, waveform (one line)
   render [OUT.png] [--max N]   paint the top window off screen and pull it (400 px); the screen is untouched
   install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
   inputs [N] [--out FILE]      the last N (50) gestures and keys Lukas made on the reader, as JSON lines
