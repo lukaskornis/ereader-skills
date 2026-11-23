@@ -62,14 +62,16 @@ end
 
 local ffi = require("ffi")
 pcall(ffi.cdef, "bool SDL_HideWindow(void *window); bool SDL_ShowWindow(void *window);")
+-- The flag survives restarts, so a window someone is watching stays up when a session restarts KOReader.
+local SHOWN = "/tmp/emu-shown"
 EMU = {
-    hide = function() SDL.SDL.SDL_HideWindow(SDL.screen) end,
-    show = function() SDL.SDL.SDL_ShowWindow(SDL.screen) end,
+    hide = function() os.remove(SHOWN); SDL.SDL.SDL_HideWindow(SDL.screen) end,
+    show = function() io.open(SHOWN, "w"):close(); SDL.SDL.SDL_ShowWindow(SDL.screen) end,
 }
 
 -- Runs once the first screen is up; `emu start` waits for this file instead of sleeping.
 UIManager:nextTick(function()
-    EMU.hide()
+    if not io.open(SHOWN, "r") then SDL.SDL.SDL_HideWindow(SDL.screen) end
     forceSize()
     local f = io.open("/tmp/emu-ready", "w")
     f:close()

@@ -21,7 +21,7 @@ Test plugins on the Mac first; the Kobo is only for the final manual check. `emu
 | `emu panel on\|shot [OUT]\|residue\|off` | Simulated e-ink panel: shows trails and ghosts screenshots can't (`panel.md`) |
 | `emu test [NAME]` | Reload and run every `*_emu_test.lua` (or NAME's); one line each, fails unless all PASS |
 | `emu log [N]` | Tail of KOReader's stdout log (`emu.log` in the data folder) |
-| `emu show`, `emu hide` | Show the window to look or click by hand, hide it again |
+| `emu show`, `emu hide` | Show the window to look or click by hand, hide it again; the choice survives `start` and `restart` |
 
 ## How it works
 - Screen: the window is a small stand-in (macOS clips windows to the display and doubles them on Retina). The patch sizes the screen itself to 1404x1872 at 300 dpi (`EMULATE_READER_DPI`) and redoes it after any window resize. `EMULATE_BW_SCREEN` turns colour off. The screen is 8-bit (`EMULATE_BB_TYPE=BB8`), like the panel; Glow's own refreshes (and `panel.md`) need it. It is 1408 wide so rows are whole 8-byte words like the reader's padded stride; an RGB or 1404-wide screen made Glow's kit silently fall back to plain refreshes.
