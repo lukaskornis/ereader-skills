@@ -1,8 +1,8 @@
 --[[--
 Typewriter's two paper-kit pages, opened over the writing surface: Tools (a tap on the page) and Notes (the notes list).
-Tools: new note, notes list and save-as in the top bar; layout, columns, font, refresh and the three steppers as rows
-of buttons; a closing button at the bottom. Every change is saved at once; the writing page takes the new layout when
-Tools closes (a rotation change reopens Tools in the new orientation).
+Tools: new note, notes list and save-as in the top bar; layout, columns, font and refresh as kit switches, the three
+steppers as − and + icon squares (hold repeats); a closing button at the bottom. Every change is saved at once; the
+writing page takes the new layout when Tools closes (a rotation change reopens Tools in the new orientation).
 Notes: the saved notes newest first, a page at a time (left and right swipes turn pages, a right swipe on the first
 page closes).
 --]]--
@@ -70,14 +70,16 @@ function Tools:stepper(bb, y, text, key, default, delta, lo, hi, format)
     local G, bh = k:px(Kit.G), k:px(Kit.BUTTON)
     local x0 = self:label(bb, y, text)
     local right = self.dimen.w - G
-    local value = setting(key, default)
+    -- Kit steps: a tap steps once, rapid taps step bigger, a hold repeats faster and faster (Kit.Input repaints).
     local function step(d)
-        local v = math.floor(math.min(hi, math.max(lo, value + d)) * 10 + 0.5) / 10
+        local v = math.floor(math.min(hi, math.max(lo, setting(key, default) + d)) * 10 + 0.5) / 10
         save(key, v)
-        self:refresh()
     end
-    self:target(k:accent(bb, x0, y, bh, bh, "−", { square = true }), function() step(-delta) end)
-    self:target(k:accent(bb, right - bh, y, bh, bh, "+", { square = true }), function() step(delta) end)
+    local value = setting(key, default)
+    local minus = k:iconButton(bb, x0, y, bh, bh, "minus", false, value <= lo)
+    local plus = k:iconButton(bb, right - bh, y, bh, bh, "plus", false, value >= hi)
+    table.insert(self.hits, { id = key .. "-", r = minus, step = function(n) step(-n * delta) end })
+    table.insert(self.hits, { id = key .. "+", r = plus, step = function(n) step(n * delta) end })
     k:text(bb, string.format(format, value), "subtitle", math.floor((x0 + bh + right - bh) / 2),
         y + math.floor(bh / 2 + k:px(Kit.SIZES.subtitle * 0.35)), "middle")
     return y + bh + k:px(Kit.SHADOW) + G

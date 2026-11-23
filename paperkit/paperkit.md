@@ -10,14 +10,15 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 - Button tiers (`ui-style.md`), one raised action per screen:
   - primary `button(bb, x, y, w, h, label, sub, on, disabled)`: raised (solid shadow exactly as wide); label centred or
     over a small second line; on = inverted; disabled = dotted frame, no shadow (keeps the shadow's room).
-  - accent `accent(bb, x, y, w, h, label, { icon, on, disabled })`: flat frame, no shadow, sized to the label (and
-    icon) with G each side, at least the touch size (`square`: side h, for − and +), centred in the space given; returns the frame (the hit rect).
+  - accent `accent(bb, x, y, w, h, label, { icon, sub, on, disabled })`: flat frame, no shadow, sized to the label (and
+    icon, or the small `sub` line under it: Sleep screen's Choose picture) with G each side, at least the touch size (`square`: side h, for − and +), centred in the space given; returns the frame (the hit rect).
   - icon `iconButton(bb, x, y, w, h, icon, on, disabled)`: a small flat square, side the space's shorter edge,
     centred in it (24-unit icon from 40 units up, else 20).
   - `dotted(bb, x, y, w, h)`: the disabled frame. `raised` and `box` stay for panels and tiles.
   - `switch(bb, x, y, w, h, items, chosen, cols)`: every choice whose states exclude each other (bottom nav, model,
     effort, sort, layout…): one raised frame split into segments, the chosen one inverted. Items are icon names or
-    `{ label = text }`; `cols` wraps many options into rows of height h inside the one frame (Books' languages).
+    `{ label = text }`; `cols` wraps many options into rows of height h inside the one frame, shared evenly (Books' 10 languages in 4
+    columns: 4, 3, 3), so no option sits alone on a full-width row.
   - A bare icon is not a button: give it a frame (accent with an icon, or an icon button) or leave it inert.
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
@@ -27,7 +28,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
 - `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, layer, allow_empty, multiline, choices,
   onSubmit(text, picked), onCancel() }`, a Page for text input (KOReader's InputDialog replaced). Field under the bar
-  (cursor; tap moves it to the nearest gap, hold clears; x icon clears), keys at the bottom filling up to 60 units a
+  (cursor; tap moves it to the nearest gap, hold clears), with clear beside it as an x icon button (dotted while empty), keys at the bottom filling up to 60 units a
   row: QWERTY with shift and backspace (no numbers line: a long press on a letter types the alternate shown small
   in its top right corner, Q..P = 1..0, A..L = @ # & * - + = ( ), Z..M = ? ! ' " , . /; the symbols layer keeps a
   numbers line and the rarer symbols), `?123`/`ABC` layer key, space, enter (icon `enter`, default
@@ -115,7 +116,7 @@ missing); Wi-Fi = Wi-Fi with an I/O slide toggle (readers with a Wi-Fi toggle on
 network name, "Not connected" or "Off"; battery = charge %, Charging / Full / On battery, and a ticked bar. Another
 indicator tap switches cards, the same one or any tap outside closes it; while open the body takes no input. Kit.Input's
 pixel diff refreshes only the card's rect (A2 for its black and white). `Page.card` holds the open one. Shelf paints
-its own bar, so it keeps its own popups (clock: date and uptime; battery adds % and state).
+its own bar, so it keeps its own popups for Wi-Fi, light and battery; its clock popup is this card (`Page.cardLines`).
 
 ## Using it from an app
 While a plugin loads, KOReader's `package.path` holds only that plugin, so the app adds the kit at the top of

@@ -51,16 +51,8 @@ function Settings:paintBody(bb, top)
     local custom = self.picture_file()
     local choose_w = custom and math.floor((W - 3 * G) / 2) or W - 2 * G
     -- Secondary actions: flat frames; Preview stays the one raised button.
-    local name = k:fit(custom and custom:match("[^/]+$") or "the eye", "small", choose_w - 2 * G)
-    local cw = math.max(k:textWidth("Choose picture…", "subtitle"), k:textWidth(name, "small")) + 2 * G
-    local cx = G + math.floor((choose_w - math.min(cw, choose_w)) / 2)
-    cw = math.min(cw, choose_w)
-    k:box(bb, cx, y, cw, bh)
-    local mid = cx + math.floor(cw / 2)
-    local top = y + math.floor((bh - k:px(Kit.SIZES.subtitle) - k:px(4) - k:px(Kit.SIZES.small)) / 2)
-    k:text(bb, "Choose picture…", "subtitle", mid, top + k:px(Kit.SIZES.subtitle * 0.8), "middle")
-    k:text(bb, name, "small", mid, top + k:px(Kit.SIZES.subtitle + 4 + Kit.SIZES.small * 0.8), "middle")
-    self:target({ x = cx, y = y, w = cw, h = bh }, function() self.on_choose(self) end)
+    local name = custom and custom:match("[^/]+$") or "the eye"
+    self:target(k:accent(bb, G, y, choose_w, bh, "Choose picture…", { sub = name }), function() self.on_choose(self) end)
     if custom then
         self:target(k:accent(bb, 2 * G + choose_w, y, choose_w, bh, "Reset", { icon = "restore" }), function() self.on_reset(self) end)
     end

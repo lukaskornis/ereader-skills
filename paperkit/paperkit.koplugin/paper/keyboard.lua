@@ -176,15 +176,16 @@ function Keyboard:measure(str)
 end
 
 -- The multi-line field: wrapped lines, as many as the text needs up to max_lines, scrolled to keep the cursor in
--- view. A tap puts the cursor at the nearest gap on the tapped line; the x icon clears.
+-- view. A tap puts the cursor at the nearest gap on the tapped line.
 function Keyboard:paintLines(bb, x, y, w, pad, lh, max_lines)
     local k, keys = self.kit, self.keys
     local G = k:px(Kit.G)
     local size = Kit.SIZES[LINE_ROLE]
     local x0, fw = x + G, w - 2 * G
     local n = #keys.chars
-    local s = k:px(20)
-    if n > 0 then fw = fw - s - G end
+    local side = k:px(Kit.BUTTON)
+    w = w - side - G
+    fw = fw - side - G
     local measure = function(str) return self:measure(str) end
     local lines = Keys.wrap(keys.chars, measure, fw)
     local cl = Keys.lineOf(lines, keys.cursor)
@@ -193,11 +194,7 @@ function Keyboard:paintLines(bb, x, y, w, pad, lh, max_lines)
     self.first_line = first
     local h = rows * lh + 2 * pad
     k:box(bb, x, y, w, h)
-    if n > 0 then
-        local clear = { x = x + w - G - s, y = y + pad + math.floor((lh - s) / 2), w = s, h = s }
-        k:icon(bb, "x", clear.x, clear.y, s)
-        self:target(Kit.grow(clear, k:px(Kit.BUTTON)), function() keys:clear() end)
-    end
+    self:paintClear(bb, x + w + G, y, side)
     local function baseline(r) return y + pad + r * lh + math.floor(lh / 2 + k:px(size * 0.35)) end
     local function at(l, pos) return x0 + measure(keys:slice(lines[l][1], pos)) end
     for r = 0, rows - 1 do
@@ -210,7 +207,7 @@ function Keyboard:paintLines(bb, x, y, w, pad, lh, max_lines)
         k:text(bb, k:fit(self.hint, LINE_ROLE, fw - G), LINE_ROLE, cx + G, cy)
     end
     self.field = { r = { x = x, y = y, w = w, h = h }, lines = lines, cursor_line = cl, rows = rows }
-    self:target({ x = x, y = y, w = w - (n > 0 and s + 2 * G or 0), h = h }, function(tx, ty)
+    self:target({ x = x, y = y, w = w, h = h }, function(tx, ty)
         local l = math.max(first, math.min(first + rows - 1, first + math.floor((ty - y - pad) / lh)))
         keys:moveTo(Keys.nearest(lines, l, tx, function(pos) return at(l, pos) end))
     end)
@@ -261,22 +258,25 @@ function Keyboard:paintChoices(bb, keys_top)
     self:target({ x = 0, y = keys_top - pick_h - G, w = W, h = pick_h + G }, function() self.choices_open = false end)
 end
 
+-- Clear sits beside the field as a flat icon square (a bare icon is not a button), always in its place; dotted
+-- (disabled) while the field is empty.
+function Keyboard:paintClear(bb, x, y, side)
+    local empty = #self.keys.chars == 0
+    local r = self.kit:iconButton(bb, x, y, side, side, "x", false, empty)
+    if not empty then self:target(r, function() self.keys:clear() end) end
+end
+
 -- The field shows the part of the text around the cursor that fits; a tap puts the cursor at the nearest gap.
 function Keyboard:paintField(bb, x, y, w, h)
     local k, keys = self.kit, self.keys
     local G = k:px(Kit.G)
+    w = w - h - G
     k:box(bb, x, y, w, h)
+    self:paintClear(bb, x + w + G, y, h)
     local role = "subtitle"
     local baseline = y + math.floor(h / 2 + k:px(Kit.SIZES[role] * 0.35))
     local x0, fw = x + G, w - 2 * G
     local n = #keys.chars
-    if n > 0 then
-        local s = k:px(20)
-        local clear = { x = x + w - G - s, y = y + math.floor((h - s) / 2), w = s, h = s }
-        k:icon(bb, "x", clear.x, clear.y, s)
-        self:target(Kit.grow(clear, h), function() keys:clear() end)
-        fw = fw - s - G
-    end
     local cur = keys.cursor
     local first, last = 1, cur
     while first <= cur and k:textWidth(keys:slice(first, cur), role) > fw do first = first + 1 end
@@ -288,7 +288,7 @@ function Keyboard:paintField(bb, x, y, w, h)
     if n == 0 and self.hint ~= "" then
         k:text(bb, k:fit(self.hint, "normal", fw - G), "normal", cx + G, baseline)
     end
-    self:target({ x = x, y = y, w = w - (n > 0 and h or 0), h = h }, function(tx)
+    self:target({ x = x, y = y, w = w, h = h }, function(tx)
         local best, dist = first - 1, math.huge
         for i = first - 1, last do
             local d = math.abs(x0 + k:textWidth(keys:slice(first, i), role) - tx)

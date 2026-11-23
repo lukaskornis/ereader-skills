@@ -1,5 +1,5 @@
 --[[--
-Books: the filter page, opened from the browser's adjustments icon. Sort and Language as rows of buttons, the chosen
+Books: the filter page, opened from the browser's adjustments icon. Sort and Language as one kit switch each, the chosen
 one inverted; a tap saves the choice at once. As the page closes the browser applies what changed.
 --]]--
 
@@ -41,13 +41,13 @@ function Filter:section(bb, y, icon, heading, options, chosen, pick)
     k:icon(bb, icon, G, base - s + k:px(3), s)
     k:text(bb, heading, "subtitle", G + s + k:px(6), base)
     y = base + G
-    -- The options exclude each other: one kit switch, wrapped into rows of up to three.
+    -- The options exclude each other: one kit switch, wrapped into rows of up to four (the kit shares them evenly).
     local items, chosen_i = {}, nil
     for i, option in ipairs(options) do
         items[i] = { label = option.label }
         if option.key == chosen then chosen_i = i end
     end
-    local cols = math.min(#items, #items > 4 and 3 or 4)
+    local cols = math.min(#items, 4)
     local rects = k:switch(bb, G, y, self.dimen.w - 2 * G, bh, items, chosen_i, cols)
     for i, r in ipairs(rects) do
         self:target(r, function() pick(options[i].key) end)

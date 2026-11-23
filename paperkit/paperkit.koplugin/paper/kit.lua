@@ -319,20 +319,29 @@ function Kit:iconButton(bb, x, y, w, h, icon, on, disabled)
 end
 
 -- An accent (secondary) button: a flat frame, no shadow, sized to its label (and optional icon before it) with G
--- either side, centred in the space x, y, w, h. opts: icon, on (inverted), disabled (dotted frame), square (side h, for
--- a − or +). Returns the frame.
+-- either side, centred in the space x, y, w, h. opts: icon, sub (a small second line under the label, like the
+-- primary's), on (inverted), disabled (dotted frame), square (side h, for a − or +). Returns the frame.
 function Kit:accent(bb, x, y, w, h, label, opts)
     opts = opts or {}
     local G, s = self:px(Kit.G), self:px(20)
     local iw = opts.icon and s + (label ~= "" and self:px(6) or 0) or 0
-    local cw = iw + (label ~= "" and self:textWidth(label, "subtitle") or 0)
+    local lw = iw + (label ~= "" and self:textWidth(label, "subtitle") or 0)
+    local cw = opts.sub and math.max(lw, self:textWidth(opts.sub, "small")) or lw
     local bw = opts.square and math.min(w, h) or math.min(w, math.max(self:px(Kit.TOUCH), cw + 2 * G))
     local bx = x + math.floor((w - bw) / 2)
-    if label ~= "" and cw + 2 * G > bw then label = self:fit(label, "subtitle", bw - 2 * G - iw); cw = bw - 2 * G end
+    if label ~= "" and lw + 2 * G > bw then label = self:fit(label, "subtitle", bw - 2 * G - iw); lw = bw - 2 * G end
     if opts.disabled then self:dotted(bb, bx, y, bw, h) else self:box(bb, bx, y, bw, h) end
-    local cx = bx + math.floor((bw - cw) / 2)
-    if opts.icon then self:icon(bb, opts.icon, cx, y + math.floor((h - s) / 2), s) end
-    if label ~= "" then self:text(bb, label, "subtitle", cx + iw, y + math.floor(h / 2 + self:px(Kit.SIZES.subtitle * 0.35))) end
+    local cx = bx + math.floor((bw - lw) / 2)
+    local base = y + math.floor(h / 2 + self:px(Kit.SIZES.subtitle * 0.35))
+    if opts.sub then
+        local top = y + math.floor((h - self:px(Kit.SIZES.subtitle) - self:px(4) - self:px(Kit.SIZES.small)) / 2)
+        base = top + self:px(Kit.SIZES.subtitle * 0.8)
+        local sub = self:fit(opts.sub, "small", bw - 2 * G)
+        self:text(bb, sub, "small", bx + math.floor(bw / 2), top + self:px(Kit.SIZES.subtitle + 4 + Kit.SIZES.small * 0.8), "middle")
+    end
+    local iy = opts.sub and base - s + self:px(3) or y + math.floor((h - s) / 2)
+    if opts.icon then self:icon(bb, opts.icon, cx, iy, s) end
+    if label ~= "" then self:text(bb, label, "subtitle", cx + iw, base) end
     if opts.on then invertInside(self, bb, bx, y, bw, h) end
     return { x = bx, y = y, w = bw, h = h }
 end
@@ -373,15 +382,22 @@ end
 
 -- A multi-option switch for every choice whose states exclude each other: one raised frame split into segments, the
 -- chosen one inverted. Items are icon names, or { label = text } for words. cols wraps them into a grid of rows of
--- height h, still one frame (many options). Returns the segment rects.
+-- height h, still one frame (many options); the rows share the items evenly (10 in 3 columns: 3, 3, 2, 2), so no
+-- option is left alone on a full-width row. Returns the segment rects.
 function Kit:switch(bb, x, y, w, h, items, chosen, cols)
     cols = cols or #items
     local nrows = math.ceil(#items / cols)
     self:raised(bb, x, y, w, h * nrows)
     local s, rects = self:px(24), {}
-    local function rowCount(row) return math.min(cols, #items - row * cols) end
+    local per, extra = math.floor(#items / nrows), #items % nrows
+    local function rowCount(row) return per + (row < extra and 1 or 0) end
+    local function rowStart(row) return row * per + math.min(row, extra) end
+    local place = {}
+    for row = 0, nrows - 1 do
+        for col = 0, rowCount(row) - 1 do place[rowStart(row) + col + 1] = { row, col } end
+    end
     for i, item in ipairs(items) do
-        local row, col = math.floor((i - 1) / cols), (i - 1) % cols
+        local row, col = place[i][1], place[i][2]
         local n = rowCount(row)
         local sx = x + math.floor(w * col / n)
         local ex = x + math.floor(w * (col + 1) / n)
@@ -398,8 +414,8 @@ function Kit:switch(bb, x, y, w, h, items, chosen, cols)
     end
     local r = rects[chosen]
     if r then
-        local row = math.floor((chosen - 1) / cols)
-        local last_col = (chosen - 1) % cols == rowCount(row) - 1
+        local row, col = place[chosen][1], place[chosen][2]
+        local last_col = col == rowCount(row) - 1
         local last_row = row == nrows - 1
         bb:invertRect(r.x + self.line, r.y + self.line, r.w - self.line - (last_col and self.line or 0),
             r.h - self.line - (last_row and self.line or 0))

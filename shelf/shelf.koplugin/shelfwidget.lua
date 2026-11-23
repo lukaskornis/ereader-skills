@@ -45,6 +45,7 @@ local Bookdrop = require("bookdrop")
 local Clock = require("paper.clock")
 local Keyboard = require("paper.keyboard")
 local Kit = require("paper.kit")
+local Page = require("paper.page")
 local Library = require("library")
 local Power = require("power")
 local Profile = require("profile")
@@ -414,24 +415,36 @@ function ShelfWidget:buildBatteryPopup(rows)
     table.insert(rows, self:popupRow(Device:hasFrontlight() and "Wi-Fi and light off, slower CPU" or "Wi-Fi off, slower CPU", nil, nil, GREY))
 end
 
--- The clock's card: date, then how long since the reader booted.
-function ShelfWidget:buildClockPopup(rows)
-    table.insert(rows, self:popupRow((os.date("%A %d %B"):gsub(" 0", " "))))
-    local f = io.open("/proc/uptime", "r")
-    local up = f and f:read("*number")
-    if f then f:close() end
-    if up then
-        table.insert(rows, self:popupLine())
-        local d, h, m = math.floor(up / 86400), math.floor(up % 86400 / 3600), math.floor(up % 3600 / 60)
-        table.insert(rows, self:popupRow(d > 0 and string.format("Up %d d %d h", d, h) or string.format("Up %d h %d min", h, m), nil, nil, GREY))
-    end
+-- The clock's card is the kit's (time, date, uptime in a raised card G from the right, as on every Page), painted
+-- with the kit; a tap on it does nothing, a tap anywhere else closes it.
+function ShelfWidget:clockCard()
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local w = math.min(self.width - 2 * G, k:px(200))
+    local lines = Page.cardLines({ card = "clock" })
+    local h = G
+    for _, l in ipairs(lines) do h = h + k:lineHeight(l[2]) + G end
+    -- A white margin of G left and below keeps the covers off the card, as on a Page.
+    local area = self:kitArea(G + w, h + G, function(bb, x, y)
+        bb:paintRect(x, y + k.line, G + w, h + G - k.line, Kit.WHITE)
+        x = x + G
+        k:raised(bb, x, y, w, h)
+        local cy = y + G
+        for _, l in ipairs(lines) do
+            local lh = k:lineHeight(l[2])
+            k:text(bb, k:fit(l[1], l[2], w - 2 * G), l[2], x + G, cy + math.floor(lh * 0.78))
+            cy = cy + lh + G
+        end
+        return { { r = { x = x, y = y, w = w, h = h }, tap = function() return true end } }
+    end)
+    area.overlap_offset = { self.width - 2 * G - w, self.header_h - self.line_w }
+    return area
 end
 
 function ShelfWidget:buildPopup()
+    if self.popup == "clock" then return self:clockCard() end
     local rows = VerticalGroup:new{ align = "left" }
-    if self.popup == "clock" then
-        self:buildClockPopup(rows)
-    elseif self.popup == "light" then
+    if self.popup == "light" then
         self:buildLightPopup(rows)
     elseif self.popup == "wifi" then
         self:buildWifiPopup(rows)
