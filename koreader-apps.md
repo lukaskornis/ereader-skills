@@ -26,25 +26,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Network never blocks the UI: every request, download and upload runs in a subprocess (`FFIUtil.runInSubProcess`, polled with `scheduleIn`; see `Bookdrop.*Async` in the Shelf or the Books app's `net.lua`). The screen always says in words what it is doing and why it waits: "Turning on Wi-Fi…", "Getting a code…", "Downloading X… 1.2 MB", "Can't reach X. Retrying in 5 s." Never a screen that looks frozen. KOReader's own Wi-Fi start blocks a few seconds: show the status and `forceRePaint` before it (2026-11-22).
 - On an open question he usually types a message instead of answering a picker: pick the default, say it in one line, go.
 
-### House style (2026-11-23, binding for every app and panel)
-- Research the best examples of the kind of app first; take the best idea from each.
-- Paper cuts: no rounded corners. One stroke width for icons and one border width everywhere.
-- A2 black and white by default; menus react at once, with the least possible redraw.
-- Buttons look raised: a solid bottom shadow. Sliders: small dotted ticks every 10 or 20 %, or a solid tick per step when there are few states.
-- No wasted space, nothing overlapping. Elements aligned to each other, one padding and margin scale, text baselines aligned with the elements beside them. Icons, with a word when needed, over text. Show only what matters now. Elements keep their place, so redraws stay small.
-- Fonts: serif, four sizes only (title, subtitle, normal, small), the same in every app. Themed apps may use a fitting font, same sizes.
-- Non-fullscreen apps share one top bar: back arrow, app name, time, indicator icons. Long press on an item: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotates where they fit.
-- Themed apps are built from their own elements (Minesweeper: the game's mine is its icon and title, buttons look like cells). Games show a stat that builds investment, as icons (fields finished, mines defused, cells opened).
-- App icons and larger art: rich detail, not bare minimal SVGs.
-- Own shared keyboard, never KOReader's: numbers (one compact line), letters (QWERTY) or full; big simple keys for imprecise touch.
-- Play to e-ink: avoid real-time motion; when needed, fake fluidity (style, predictive smoothed touch). Animations that render in one A2 pass: letter-by-letter text, noise dissolve, ripples, random time offsets.
-- Content text (long texts) is selectable like a book: copy, highlight, dictionary, Claude explain.
-- Never frozen, never silent: every long job runs off the UI thread and shows state (changing icon, bar or toast); every input is acknowledged. No internet or a dead provider must not break anything: fall back to a simple substitute, log the error, show it, keep the UI alive.
-- Details (2026-11-23 review): button shadow exactly as wide as the button; bold serif so text weighs like the 2 px lines; slider ticks inside the bar as dotted lines of line weight (white over the fill); toggles are slide switches marked I and O; top-bar icons (back chevron, Wi-Fi, battery) one size and stroke; stroke width equals the gaps and padding inside icons; no miniature or overlapping elements; no hints about what a tap does, the control must say it.
-- Size parts by physical density, not screen width: the Kindle's sizes are right, the Kobo's 300 dpi needs the same millimetres. Steppers step 1, then 5 on a quick run; values in the native range (0..255 for light strings). Picker rows are one segmented element, not separate buttons. Short labels (W Y O R) where words crowd.
-- Component library: `glow/glow.koplugin/kit.lua` (paper kit) holds the house-style parts; new apps start from it, and it moves to a shared place when a second app uses it.
-- LED (RGB): red error, orange autonomous dev traffic, faint green charging, periodic green blink when full, cyan downloading, blue syncing.
-- Test on the Mac in the KOReader emulator; the reader only for the final manual check.
+- House style, components and token-lean mock rounds: `ui-style.md` (binding; read before any UI work).
 
 ## Dev loop
 - Pure logic on the Mac, the reader only for touch, panel and look. "Why are you testing every time on the real tablet?"
