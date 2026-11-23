@@ -65,6 +65,11 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    Typewriter tools, Books sort and language. Demoted to accent: Glow Colours/Reset, Books topics, recent searches and
    Details, Menu on game end cards, sleep screen Choose/Reset, −/+ steppers; Books pager chevrons are icon buttons.
    Not touched: sudoku, crossword (other agent); the keyboard field's bare x (keyboard.lua, other agent).
+12. DONE: Handwritten digits for Sudoku. Kit: `paper/ink.lua` ($P recognizer, templates as data in `ink_digits.lua`,
+   personal samples, scribble test; `paperkit/ink_test.lua`) and `paper/pen.lua` (live A2 ink trail). Sudoku defaults to
+   Pen (menu switch Pen/Pad): the pad goes (board already fills the width); digits are read after a 0.45 s rest or when the next
+   stroke starts in another cell; zigzag erases; hold a written cell for the other readings, a pick is learnt.
+   Golden tape: `sudoku/pen_emu_test.lua`. Next: letters for Crossword (bigger grids without keys).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes

@@ -4,9 +4,15 @@ the title the difficulty); under it a raised pad of the nine digits, then the to
 and reveal. The menu at the far right folds out stats, a new game per difficulty, Check and Fill notes.
 Tap a cell to select it, then a digit to place it (or note it in notes mode); hold a digit for the other
 one, hold a cell for its candidate notes. Every move repaints and the kit refreshes only changed pixels.
+Pen input (the default; the menu switches between Pen and Pad): digits are written straight onto the board and
+read by paper/ink.lua, so the pad goes and the board gets its room. Ink shows live (paper/pen.lua); a digit is
+read once the pen rests or the next stroke starts in another cell, in the cell under the middle of its ink. A
+zigzag erases. Holding a cell that was written offers the next best readings; picking one teaches the reader.
 ]]
+local Device = require("device")
 local Font = require("ui/font")
 local RenderText = require("ui/rendertext")
+local GestureRange = require("ui/gesturerange")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
@@ -19,11 +25,25 @@ if not package.path:find("paperkit.koplugin", 1, true) then
 end
 local Kit = require("paper.kit")
 local Page = require("paper.page")
+local Ink = require("paper.ink")
+local Pen = require("paper.pen")
 local Logic = dofile(DIR .. "logic.lua")
 
 local BLACK, WHITE = Kit.BLACK, Kit.WHITE
 local SAVE_KEY = "sudoku_game"
 local DIFF_PATTERNS = { easy = "blank", medium = "dots", hard = "hatch" }
+-- Personal handwriting samples, shared by every app that reads ink.
+local INK_KEY = "paper_ink_samples"
+-- A digit of several strokes is read once the pen has rested this long.
+local INK_PAUSE_S = 0.45
+-- While Pen is on, a move this far (dp) already starts a stroke: KOReader's 35 dp (66 px on the Aura One)
+-- turned a 7's bar or a 4's short stroke into a tap. Restored when Pen goes off or the page closes.
+local PEN_PAN_DP = 10
+-- Ink smaller than this share of a cell is a tap, not a stroke.
+local TAP_INK = 0.15
+local DIGITS = {}
+for d = 1, 9 do DIGITS[tostring(d)] = true end
+local PEN_EVENTS = {}
 
 local function setting(key, default)
     local v = G_reader_settings:readSetting("sudoku_" .. key)
@@ -44,9 +64,15 @@ local SudokuPage = Page:extend{
 
 function SudokuPage:init()
     Page.init(self)
+    for name, fn in pairs(PEN_EVENTS) do self[name] = fn end
+    self.ges_events.MultiSwipe = { GestureRange:new{ ges = "multiswipe", range = self.dimen } }
+    self.input_mode = setting("input", "pen")
+    self.reads = {}
     self.game = Logic.deserialize(G_reader_settings:readSetting(SAVE_KEY))
     if not self.game then self:newGame(setting("diff", "easy")) end
     self.notes_mode = false
+    self.pen = Pen.new(self, math.max(2, self.kit:px(1.2)))
+    self:penThreshold()
     self.layout = self:computeLayout()
     self.faces = {}
     self:resumeClock()
@@ -60,6 +86,16 @@ function SudokuPage:computeLayout()
     local k = self.kit
     local G, top, sh = k:px(Kit.G), k:px(Kit.TOPBAR), k:px(Kit.SHADOW)
     local W, H = self.dimen.w, self.dimen.h
+    if self.input_mode == "pen" then
+        -- No pad: the board takes all the height the tools row leaves.
+        local fixed = top + 3 * G + sh
+        local row = math.max(k:px(Kit.TOUCH), math.min(k:px(56), H - fixed - (W - 2 * G)))
+        local cell = math.floor(math.min(W - 2 * G, H - fixed - row) / 9)
+        return {
+            cell = cell, side = cell * 9, row = row,
+            gx = math.floor((W - cell * 9) / 2), gy = top + G, tools_y = H - G - sh - row,
+        }
+    end
     local fixed = top + 4 * G + 2 * sh
     local row = math.floor((H - fixed - (W - 2 * G)) / 2)
     row = math.max(k:px(Kit.TOUCH), math.min(k:px(56), row))
@@ -110,8 +146,9 @@ end
 
 function SudokuPage:paintBody(bb, top)
     self:paintBoard(bb)
-    self:paintPad(bb)
+    if self.input_mode ~= "pen" then self:paintPad(bb) end
     self:paintTools(bb)
+    if self.fix then self:paintFix(bb) end
     if self.game.done then self:paintWin(bb) end
     if self.menu_open then self:paintMenu(bb, top) end
 end
@@ -167,6 +204,9 @@ function SudokuPage:paintBoard(bb)
                     self:digit(bb, d, small, false, nx, ny, color)
                 end
             end
+        elseif i == self.unread then
+            -- Ink that read as no digit: a question mark until the next move.
+            self:digit(bb, "?", big, false, cx, cy, fg)
         end
     end
 
@@ -189,6 +229,10 @@ function SudokuPage:paintBoard(bb)
             local i = self:cellAt(x, y)
             if not i then return end
             self.selected = i
+            if self.reads[i] then
+                self.fix = i
+                return
+            end
             self:move(Logic.autoNotes(g, i))
         end)
 end
@@ -274,7 +318,8 @@ function SudokuPage:paintMenu(bb, top)
     local G = k:px(Kit.G)
     local W = self.dimen.w
     local bh = k:px(Kit.BUTTON)
-    local h = 2 * G + k:px(20) + 2 * G + k:px(Kit.BUTTON + 16) + 2 * G + bh + k:px(Kit.SHADOW) + 2 * G
+    local sh = k:px(Kit.SHADOW)
+    local h = 2 * G + k:px(20) + 2 * G + k:px(Kit.BUTTON + 16) + 2 * G + 2 * (bh + sh + 2 * G)
     local x, y, w = G, top + G, W - 2 * G
     local noop = function() end
     self:target({ x = 0, y = 0, w = W, h = self.dimen.h }, function() self.menu_open = false end, noop)
@@ -290,6 +335,11 @@ function SudokuPage:paintMenu(bb, top)
     self:stat(bb, "star", best and clock(best) or "–", x + G + slot, base)
     local sy = base + 2 * G
     sy = sy + self:diffSegments(bb, x + G, sy, inner) + 2 * G
+    local modes = { "pen", "pad" }
+    local rects = k:switch(bb, x + G, sy, inner, bh, { { label = _("Pen") }, { label = _("Pad") } },
+        self.input_mode == "pad" and 2 or 1)
+    for n, r in ipairs(rects) do self:target(r, function() self:setInput(modes[n]) end) end
+    sy = sy + bh + sh + 2 * G
     local bw = math.floor((inner - G) / 2)
     local r1 = k:button(bb, x + G, sy, bw, bh, _("Check"))
     self:target(r1, function() self.menu_open = false self:check() end)
@@ -332,6 +382,7 @@ end
 function SudokuPage:select(i)
     if not i then return end
     self.selected = i
+    self.unread = nil
 end
 
 function SudokuPage:input(d, as_note)
@@ -368,6 +419,7 @@ end
 
 -- After any change: marks from Check and its message go, a win is counted, the save follows.
 function SudokuPage:move(changed)
+    self.unread = nil
     if #changed == 0 then return end
     self.wrong, self.message = nil, nil
     if self.game.done and self.started then self:finish() end
@@ -402,6 +454,7 @@ function SudokuPage:newGame(diff_key)
     self.game = Logic.new(diff_key, os.time())
     G_reader_settings:saveSetting("sudoku_diff", self.game.diff)
     self.selected, self.wrong, self.message, self.menu_open = nil, nil, nil, false
+    self.reads, self.unread, self.fix = {}, nil, nil
     self:resumeClock()
     self:save()
 end
@@ -430,7 +483,251 @@ end
 
 function SudokuPage:onCloseWidget()
     self:save()
+    self:dropInk()
     Page.onCloseWidget(self)
+    self:penThreshold()
+end
+
+-- Pen ------------------------------------------------------------------------------------------------
+-- Touch starts a stroke on the board, pans extend it (ink painted straight to the screen by Pen), and the
+-- release adds it to the digit being written. The digit is read once the pen rests INK_PAUSE_S (one scheduled
+-- task, re-armed by each stroke) or when the next stroke starts in another cell. The repaint after the read
+-- diffs the ink away and shows the digit.
+
+function SudokuPage:recognizer()
+    if not self.rec then
+        self.rec = Ink.new{ templates = Ink.digits(), samples = G_reader_settings:readSetting(INK_KEY) }
+    end
+    return self.rec
+end
+
+-- KOReader starts a pan only after PAN_THRESHOLD; Pen lowers it so short strokes aren't taps.
+function SudokuPage:penThreshold()
+    local gd = Device.input and Device.input.gesture_detector
+    if not gd then return end
+    local want = self.input_mode == "pen" and not self.closed
+    if want and not self.pan_default then
+        self.pan_default = gd.PAN_THRESHOLD
+        gd.PAN_THRESHOLD = Device.screen:scaleByDPI(PEN_PAN_DP)
+    elseif not want and self.pan_default then
+        gd.PAN_THRESHOLD = self.pan_default
+        self.pan_default = nil
+    end
+end
+
+function SudokuPage:setInput(mode)
+    self.menu_open = false
+    if mode == self.input_mode then return end
+    self:dropInk()
+    self.input_mode = mode
+    G_reader_settings:saveSetting("sudoku_input", mode)
+    self.layout = self:computeLayout()
+    self.reads, self.unread, self.fix = {}, nil, nil
+    self:penThreshold()
+end
+
+function SudokuPage:penActive()
+    return self.input_mode == "pen" and not self.game.done and not self.menu_open and not self.card and not self.fix
+end
+
+function SudokuPage:onBoard(x, y)
+    local L = self.layout
+    return x >= L.gx and y >= L.gy and x < L.gx + L.side and y < L.gy + L.side
+end
+
+-- The cell under the middle of the ink: strokes may spill over the cell's borders.
+function SudokuPage:inkCell(strokes)
+    local x0, y0, x1, y1 = Ink.bounds(strokes)
+    return self:cellAt((x0 + x1) / 2, (y0 + y1) / 2), x0, y0, x1, y1
+end
+
+function SudokuPage:dropInk()
+    if self.ink and self.ink.due then UIManager:unschedule(self.ink.due) end
+    self.ink, self.stroke = nil, nil
+    if self.pen then self.pen:stop() end
+end
+
+function SudokuPage:strokeStart(pos)
+    if not self:penActive() or not self:onBoard(pos.x, pos.y) then return false end
+    local ink = self.ink
+    if ink then
+        if ink.due then UIManager:unschedule(ink.due); ink.due = nil end
+        -- A stroke that starts in another cell, clear of the ink so far, begins the next digit.
+        local i, x0, y0, x1, y1 = self:inkCell(ink.strokes)
+        local m = self.layout.cell / 4
+        local inside = pos.x >= x0 - m and pos.x <= x1 + m and pos.y >= y0 - m and pos.y <= y1 + m
+        if self:cellAt(pos.x, pos.y) ~= i and not inside then self:finishInk() end
+    end
+    self.stroke = { pos.x, pos.y }
+    self.pen:line(pos.x, pos.y, pos.x, pos.y)
+    return true
+end
+
+function SudokuPage:strokeMove(pos)
+    local s = self.stroke
+    if not s or not pos then return s ~= nil end
+    local n = #s
+    s[n + 1], s[n + 2] = pos.x, pos.y
+    self.pen:line(s[n - 1], s[n], pos.x, pos.y)
+    return true
+end
+
+function SudokuPage:strokeEnd(pos)
+    local s = self.stroke
+    if not s then return false end
+    self:strokeMove(pos)
+    self.stroke = nil
+    local x0, y0, x1, y1 = Ink.bounds({ s })
+    if not self.ink and math.max(x1 - x0, y1 - y0) < self.layout.cell * TAP_INK then
+        -- Barely moved: a tap that jittered past the lowered pan threshold.
+        self.pen:stop()
+        Kit.Input.onTap(self, nil, { pos = { x = s[1], y = s[2] } })
+        return true
+    end
+    local ink = self.ink or { strokes = {} }
+    self.ink = ink
+    table.insert(ink.strokes, s)
+    ink.due = function() ink.due = nil; self:finishInk() end
+    UIManager:scheduleIn(INK_PAUSE_S, ink.due)
+    return true
+end
+
+function SudokuPage:finishInk()
+    local ink = self.ink
+    if not ink then return end
+    self:dropInk()
+    local i = self:inkCell(ink.strokes)
+    if i then self:readInk(i, ink.strokes) end
+    self:refresh()
+end
+
+-- Writes what the ink says into cell i: a zigzag erases, a digit is placed (or noted in notes mode), and ink
+-- that reads as nothing leaves a question mark. Every read is kept until the next game, for corrections.
+function SudokuPage:readInk(i, strokes)
+    local g = self.game
+    self.selected = i
+    if Ink.isScribble(strokes) then
+        self.reads[i] = nil
+        self:move(Logic.erase(g, i))
+        return
+    end
+    if Logic.isGiven(g, i) then return end
+    local r = self:recognizer():recognize(strokes, DIGITS, 5)
+    self.reads[i] = { strokes = strokes, ranked = r.ranked, label = r.label, note = self.notes_mode }
+    if not r.label then
+        self:move({})
+        self.unread = i
+        return
+    end
+    local d = tonumber(r.label)
+    if self.notes_mode then
+        self:move(Logic.toggleNote(g, i, d))
+    else
+        self:move(Logic.place(g, i, d))
+    end
+end
+
+-- The other readings of a written cell, best first, in a panel by the cell; a pick replaces the digit and
+-- keeps the ink as a personal sample, so the next one like it reads right.
+function SudokuPage:paintFix(bb)
+    local k, L, i = self.kit, self.layout, self.fix
+    local read = self.reads[i]
+    if not read then self.fix = nil return end
+    local G, W, H = k:px(Kit.G), self.dimen.w, self.dimen.h
+    local bh, sh = k:px(Kit.BUTTON), k:px(Kit.SHADOW)
+    local h = 2 * G + bh
+    local y = L.gy + Logic.ROW[i] * L.cell + G
+    if y + h + sh + G > H then y = L.gy + (Logic.ROW[i] - 1) * L.cell - G - h - sh end
+    local noop = function() end
+    self:target({ x = 0, y = 0, w = W, h = H }, function() self.fix = nil end, noop)
+    self:target({ x = G, y = y, w = W - 2 * G, h = h + sh }, noop, noop)
+    bb:paintRect(0, y - G, W, h + sh + 2 * G, WHITE)
+    k:raised(bb, G, y, W - 2 * G, h)
+    local picks = {}
+    for _, label in ipairs(read.ranked) do
+        if label ~= read.label then table.insert(picks, label) end
+    end
+    local slots = 5
+    local sw = math.floor((W - 4 * G - (slots - 1) * G) / slots)
+    for n, label in ipairs(picks) do
+        if n > slots then break end
+        local r = k:accent(bb, 2 * G + (n - 1) * (sw + G), y + G, sw, bh, label)
+        self:target(r, function() self:correct(i, tonumber(label)) end)
+    end
+end
+
+function SudokuPage:correct(i, d)
+    local read, g = self.reads[i], self.game
+    self.fix = nil
+    if not read then return end
+    self.reads[i] = nil
+    local rec = self:recognizer()
+    rec:add(tostring(d), read.strokes)
+    G_reader_settings:saveSetting(INK_KEY, rec:samples())
+    self.selected = i
+    if not read.note then
+        self:move(Logic.place(g, i, d))
+        return
+    end
+    local changed = {}
+    local wrong = tonumber(read.label or "")
+    if wrong and Logic.hasNote(g, i, wrong) then
+        for _, c in ipairs(Logic.toggleNote(g, i, wrong)) do table.insert(changed, c) end
+    end
+    if not Logic.hasNote(g, i, d) then
+        for _, c in ipairs(Logic.toggleNote(g, i, d)) do table.insert(changed, c) end
+    end
+    self:move(changed)
+end
+
+function PEN_EVENTS:onTouch(arg, ges)
+    if self:strokeStart(ges.pos) then return true end
+    return Kit.Input.onTouch(self, arg, ges)
+end
+
+function PEN_EVENTS:onPan(arg, ges)
+    if self:strokeMove(ges.pos) then return true end
+    return Kit.Input.onPan(self, arg, ges)
+end
+PEN_EVENTS.onHoldPan = PEN_EVENTS.onPan
+
+function PEN_EVENTS:onPanRelease(arg, ges)
+    if self:strokeEnd(ges.pos) then return true end
+    return Kit.Input.onPanRelease(self, arg, ges)
+end
+
+function PEN_EVENTS:onHoldRelease(arg, ges)
+    if self:strokeEnd(ges.pos) then return true end
+    return Kit.Input.onHoldRelease(self, arg, ges)
+end
+
+-- A fast stroke ends as a swipe (or a multiswipe when it turned): its pans already traced the path.
+function PEN_EVENTS:onSwipe(arg, ges)
+    if self:strokeEnd(ges.end_pos) then return true end
+    return Kit.Input.onSwipe(self, arg, ges)
+end
+
+function PEN_EVENTS:onMultiSwipe(_, ges)
+    self:strokeEnd(ges.end_pos)
+    return true
+end
+
+-- A touch that never moved arrives as a tap: a digit in progress is read first, then the tap selects.
+function PEN_EVENTS:onTap(arg, ges)
+    self.stroke = nil
+    self.pen:stop()
+    if self.ink then self:finishInk() end
+    return Kit.Input.onTap(self, arg, ges)
+end
+
+-- A hold on a still finger keeps its meaning (candidates, or the readings of a written cell); once the
+-- finger has moved it is a slow stroke.
+function PEN_EVENTS:onHold(arg, ges)
+    if self.stroke and #self.stroke > 2 then return true end
+    self.stroke = nil
+    self.pen:stop()
+    if self.ink then self:finishInk() end
+    return Kit.Input.onHold(self, arg, ges)
 end
 
 local Sudoku = WidgetContainer:extend{
