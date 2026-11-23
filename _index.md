@@ -30,6 +30,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `patch-led-signals.lua` | KOReader user patch, installed as `patches/2-led-signals.lua` on Kobo: the power LED blinks while Wi-Fi connects, stays on while a book arrives (Send, `ink push`), flashes on each `ink eval`/`ink sh`; Settings > Device > LED signals; hidden without an LED |
 | `patch-menu-prebuild.lua` | KOReader user patch, installed as `patches/2-menu-prebuild.lua` on Kobo and Kindle: reader menu built right after a book opens |
 | `glow/glow.md` | The Glow plugin (Kobo with red, green and white light strings): the light colour walks your own ramp white → yellow → orange → red, KOReader's warmth slider walks it; the light follows the room (dark, lamp, sun scenes from the light sensor), learns from your changes, fades over 3 s; Settings > Device > Glow. `luajit glow/logic_test.lua` tests the logic |
+| `paperkit/paperkit.md` | The paper kit: shared components, base page with a live top bar (clock, Wi-Fi toggle, battery) and icons that every paper-style app builds on; how an app loads it |
 | `patch-ink-eval.lua` | Dev-only KOReader user patch, installed as `patches/2-ink-eval.lua` on Kobo and Kindle: lets `ink eval` and `ink reload` run Lua inside the running KOReader, and reports when the UI is idle and the panel done, so `ink time`, `restart`, `reload` and `burst.sh` stop at once |
 | `prof-timers.lua` | `ink -d kobo eval - < prof-timers.lua`: wraps reader close, file manager, `_repaint`, shelf paint and every refresh mode with timers; read `_G.PROF.log` / `_G.PROF.rlog` after the action |
 | `prof-open.lua` | `ink -d kobo eval - < prof-open.lua`, open a book, then read `_G.PO.log`: each book-open stage (popup, document open, every module, crengine load and render, events) and every panel refresh with its waveform |
@@ -58,7 +59,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ink hold X Y [MS=800]` | Long press |
 | `ink swipe X1 Y1 X2 Y2 [MS=120]` | Swipe; above ~200 ms it reads as a pan, so keep it fast |
 | `ink push FILE… [--to DIR]` | Copy into the documents folder; the LED stays on meanwhile (LED signals patch) |
-| `ink install [shelf\|patches\|all]` | Put the Shelf plugin (`plugins/shelf.koplugin`, replaced whole) and every `patch-X.lua` (as `patches/2-X.lua`, ink-eval included) on the device, then restart if KOReader runs. Compares md5s first: nothing changed means no copy and no restart (0.4 s). Default `all` |
+| `ink install [shelf\|paperkit\|patches\|all]` | Put the Shelf plugin with the paper kit (`plugins/shelf.koplugin`, `plugins/paperkit.koplugin`, replaced whole) and every `patch-X.lua` (as `patches/2-X.lua`, ink-eval included) on the device, then restart if KOReader runs. Compares md5s first: nothing changed means no copy and no restart (0.4 s). Default `all` |
 | `ink log [N]` | Tail of KOReader's crash.log, which is also its stdout log |
 | `ink restart` | Restart KOReader; returns once the first screen is painted and the panel done (3.4 s on the Kobo with the hook, 5.5 s without). The stock UI stays off (Kindle) |
 | `ink stop`, `ink start` | Stop or start KOReader on its own; dropbear keeps SSH up while it is stopped |

@@ -13,7 +13,8 @@ if not old then error("plugin not loaded: " .. NAME) end
 
 local own = old.path .. "/?.lua"
 for module in pairs(package.loaded) do
-    if package.searchpath(module, own) then package.loaded[module] = nil end
+    -- The shared paper kit reloads with every app, so kit changes land with `reload <app>` too.
+    if package.searchpath(module, own) or module:find("^paper%.") then package.loaded[module] = nil end
 end
 local new = dofile(old.path .. "/main.lua")
 local ok_meta, meta = pcall(dofile, old.path .. "/_meta.lua")

@@ -2,7 +2,7 @@
 -- Sizes are in units sized by physical density: 351 units span the Kindle's 600 px at 167 dpi, so a part
 -- is the same size in millimetres on every reader and a bigger screen fits more units (W x H).
 -- Every component paints into a rect and returns it, so a screen keeps the rects as its tap targets.
--- Meant to move to a shared place once a second app uses it.
+-- Shared by every app through paperkit (paperkit.md); screens build on paper/page.lua.
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Font = require("ui/font")
@@ -14,6 +14,7 @@ local RenderText = require("ui/rendertext")
 local UIManager = require("ui/uimanager")
 local Screen = Device.screen
 local datetime = require("datetime")
+local lfs = require("libs/libkoreader-lfs")
 local time = require("ui/time")
 
 local BLACK = Blitbuffer.COLOR_BLACK
@@ -34,6 +35,9 @@ Kit.TOUCH = 36
 -- The four text sizes every app shares.
 Kit.SIZES = { title = 22, subtitle = 16, normal = 14, small = 11 }
 
+local ICONS = debug.getinfo(1, "S").source:match("^@(.*/)") .. "icons"
+
+-- icon_dir: an app's own icons; names missing there come from the shared set.
 function Kit.new(icon_dir)
     local self = setmetatable({}, Kit)
     self.w, self.h = Screen:getWidth(), Screen:getHeight()
@@ -73,7 +77,9 @@ function Kit:icon(bb, name, x, y, size, invert)
     local key = name .. size .. (invert and "i" or "")
     local w = self.icons[key]
     if not w then
-        w = IconWidget:new{ file = self.icon_dir .. "/" .. name .. ".svg", width = size, height = size,
+        local file = self.icon_dir and self.icon_dir .. "/" .. name .. ".svg"
+        if not (file and lfs.attributes(file, "mode")) then file = ICONS .. "/" .. name .. ".svg" end
+        w = IconWidget:new{ file = file, width = size, height = size,
             alpha = true, invert = invert }
         self.icons[key] = w
     end
@@ -151,8 +157,10 @@ local function batteryIcon(capacity, charging)
     return "battery"
 end
 
--- The shared top bar: back chevron, title, then time, Wi-Fi and battery level. Returns the back rect.
-function Kit:topBar(bb, title)
+-- The shared top bar: back chevron and title, then the screen's action icons, time, Wi-Fi and battery level.
+-- actions: list of icon names, drawn right to left before the clock. Returns the tap rects
+-- { back, wifi, actions = { [i] = rect } }; each covers at least the touch size.
+function Kit:topBar(bb, title, actions)
     local G, ic = self:px(Kit.G), self:px(20)
     local h = self:px(Kit.TOPBAR)
     bb:paintRect(0, 0, self.w, h, WHITE)
@@ -169,10 +177,17 @@ function Kit:topBar(bb, title)
     self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, by, ic)
     x = x - self:px(8) - ic
     self:icon(bb, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", x, iy, ic)
+    local rects = { wifi = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }, actions = {} }
     local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
-    self:text(bb, clock, "normal", x - self:px(8), base, "end")
+    x = x - self:px(8) - self:text(bb, clock, "normal", x - self:px(8), base, "end")
+    for i, name in ipairs(actions or {}) do
+        x = x - self:px(Kit.G + 4) - ic
+        self:icon(bb, name, x, iy, ic)
+        rects.actions[i] = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }
+    end
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
-    return { x = 0, y = 0, w = G + ic + self:px(8) + self:textWidth(title, "title"), h = h }
+    rects.back = { x = 0, y = 0, w = G + ic + self:px(8) + self:textWidth(title, "title"), h = h }
+    return rects
 end
 
 -- A small raised square with a minus or plus, the height of a bar.

@@ -3,7 +3,7 @@
 Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026-11-23.
 
 ## Components
-- Build screens from the shared component kit (today `glow/glow.koplugin/kit.lua`, the paper kit; it moves to a shared module when the next app uses it).
+- Build screens from the paper kit (`paperkit/paperkit.md`): every full screen extends `paper/page.lua`, which brings the live top bar.
 - If no component fits well, add one to the kit rather than drawing it inline. The right component is the most elegant and intuitive one, wastes the least space, and is still very easy to understand.
 - Kit parts: top bar, raised button, bar with ticks, stepper (− bar +), slide toggle, scene tile, ramp patterns, text on a baseline, icons.
 

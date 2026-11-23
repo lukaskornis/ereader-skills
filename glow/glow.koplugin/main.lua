@@ -14,6 +14,11 @@ local time = require("ui/time")
 local _ = require("gettext")
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+-- While a plugin loads, package.path holds only its own folder, so the shared kit is added by hand.
+local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+end
 local Logic = dofile(DIR .. "logic.lua")
 
 local SENSOR = "/sys/bus/i2c/devices/0-005a/psals_data"
@@ -238,10 +243,9 @@ UIManager.broadcastEvent = function(this, event)
 end
 
 local api
-local Kit = dofile(DIR .. "kit.lua")
 local Panel = dofile(DIR .. "panel.lua")
 local function openPanel()
-    UIManager:show(Panel:new{ api = api, kit = Kit.new(DIR .. "icons") })
+    UIManager:show(Panel:new{ api = api })
 end
 
 

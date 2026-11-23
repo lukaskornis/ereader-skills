@@ -1,16 +1,12 @@
 -- Glow panel: scenes, brightness, colour and switches; a second page edits the colour stops.
--- Laid out on the paper kit's grid; widths follow the screen (kit.W units), taps repaint with the fast waveform.
-local Device = require("device")
-local Geom = require("ui/geometry")
-local InputContainer = require("ui/widget/container/inputcontainer")
+-- A paper page (paperkit); widths follow the screen (kit.W units), taps repaint only what changed.
+local Page = require("paper.page")
 local UIManager = require("ui/uimanager")
-local Screen = Device.screen
 
-local Panel = InputContainer:extend{
+local Panel = Page:extend{
     name = "glow_panel",
-    covers_fullscreen = true,
+    title = "Glow",
     api = nil,
-    kit = nil,
 }
 
 local SCENES = { { "dark", "moon", "Dark" }, { "lamp", "lamp", "Lamp" }, { "sun", "sun", "Sun" } }
@@ -20,18 +16,12 @@ local STEP = 24
 local VALUE_W = 40
 
 function Panel:init()
-    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
-    self.kit.Input.mix(self, self.kit)
-    self.ges_events = self.kit.Input.events(self.dimen)
+    Page.init(self)
     self.page = "main"
     self.vis = self.api.readVis()
     -- While a control moves it repaints itself; a full refresh per light change would only slow it down.
     self.api.watch(function() if not self.closed and not self:inputBusy() then UIManager:setDirty(self, "fast") end end)
     self.tile_w = (self.kit.W - 4 * G) / 3
-end
-
-function Panel:target(r, tap, hold)
-    table.insert(self.hits, { r = r, tap = tap, hold = hold })
 end
 
 function Panel:tileX(i) return G + (i - 1) * (self.tile_w + G) end
@@ -147,7 +137,7 @@ function Panel:paintMain(bb)
     self:target(r, function()
         self.stop = api.nearestStop(s.w / 100)
         api.previewStop(self.stop)
-        self.page = "colours"
+        self.page, self.title = "colours", "Colours"
     end)
 end
 
@@ -176,31 +166,21 @@ function Panel:paintColours(bb)
     self:target(r, function() api.resetStops(); api.previewStop(self.stop) end)
 end
 
-function Panel:paintTo(bb, x, y)
-    self.hits = {}
-    local k = self.kit
-    bb:paintRect(0, 0, self.dimen.w, self.dimen.h, k.WHITE)
-    local back = k:topBar(bb, self.page == "main" and "Glow" or "Colours")
-    self:target(back, function() self:back() end)
+function Panel:paintBody(bb)
     if self.page == "main" then self:paintMain(bb) else self:paintColours(bb) end
 end
 
-function Panel:back()
+function Panel:onBack()
     if self.page == "colours" then
         self.api.endPreview()
-        self.page = "main"
+        self.page, self.title = "main", "Glow"
         return
     end
-    self.closed = true
-    UIManager:close(self, "ui")
-end
-
-function Panel:onShow()
-    UIManager:setDirty(self, "ui")
+    self:close()
 end
 
 function Panel:onCloseWidget()
-    self:inputStop()
+    Page.onCloseWidget(self)
     self.api.watch(nil)
     self.api.endPreview()
 end

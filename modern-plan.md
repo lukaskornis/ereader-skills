@@ -1,0 +1,53 @@
+# Modernise every Kobo app (plan, 2026-11-23)
+
+Lukas asked (AFK, approves everything, merge each slice to main, keep going endlessly): modernise every app and
+interface on the Kobo with the Glow design method; shared component library, shared working top bar, icons, Shelf;
+then build Sudoku and Crossword apps.
+
+Worktree `../ereader-modern`, branch `feat/modern-ui` (from main e0cd687). Never touch the main checkout
+(`ereader-skills`, on feat/wordsearch-bends, dirty, another session's). Merge a slice to main with
+`git merge main` in the worktree (if main moved), then `git fetch . feat/modern-ui:main` (fast-forward; main is
+not checked out anywhere). Don't push to origin.
+
+Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.md`), `koreader-apps.md`.
+
+## Shared library: `paperkit/paperkit.koplugin`
+- `_meta.lua`, `main.lua`: tiny no-op plugin named paperkit (so it ships and loads like any plugin).
+- `paper/kit.lua`: glow's kit moved here (git mv), default icon dir = `paper/icons`.
+- `paper/page.lua`: base full-screen widget every app screen extends: Kit.Input mixed in, paints white +
+  top bar + `self:paintBody(bb, top)`; `self:target(r, tap, hold)`; live top bar: clock repaints at each minute
+  boundary (one scheduled task, not polling), Wi-Fi icon tap toggles Wi-Fi (NetworkMgr) and repaints on
+  NetworkConnected/NetworkDisconnected events, battery on charge events, back chevron = `self:onBack()`
+  (default close). Optional top-bar action icons (Shelf needs view/history buttons) returning rects.
+- `paper/icons/`: union of glow and shelf icons, unprefixed Tabler names.
+- Later: `paper/keyboard.lua` (own keyboard: numbers line, QWERTY, big keys) for Books search, Typewriter, Crossword.
+- Consumers bootstrap: pluginloader sets package.path only to the loading plugin during its load (restored after;
+  then appends every loaded plugin's path, pluginloader.lua:283), so at the top of a consumer's main.lua:
+  `local PLUGINS = debug.getinfo(1, "S").source:match("^@(.*/)[^/]+/[^/]+$")`
+  `if not package.path:find("paperkit.koplugin", 1, true) then package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path end`
+  then `require("paper.kit")`, `require("paper.page")`.
+- `reload.lua`: also drop `paper.*` from package.loaded so `ink/emu reload X` picks up kit changes.
+- Deploy: `emu` now syncs every `*/*.koplugin` (edited, uncommitted). `ink install` only does shelf: add
+  paperkit (and note `ink reload paperkit paperkit/paperkit.koplugin`).
+- Doc: `paperkit/paperkit.md`, `_index.md` row; ui-style.md "Components" line points to paperkit.
+
+## Slices (each: build, emu check by screenshot, glow emu tests green, commit, merge to main)
+1. paperkit library + Glow migrated onto it (glow tests: `luajit glow/logic_test.lua`, `./emu test glow`).
+2. Shelf: shared top bar (title, clock, Wi-Fi, battery icon + plain number, its view icons as actions), shared
+   icons, Glow-style tiles/bottom nav (raised paper buttons, no rounded corners). Shelf is 1456-line shelfwidget.
+3. Minesweeper on paperkit (themed: mine icon/title; buttons like cells; stat icons). Emu screenshot showed its
+   home screen broken at 300 dpi (labels overlapping) — fix by kit units.
+4. Word search on paperkit (same overlap breakage in emu).
+5. Books on paperkit (has its own kit.lua — retire it). `emu open books` errors: main.lua:41 self nil (open is a
+   method; call with instance).
+6. Typewriter, Claude chat lists/dialogs, Sleep quote settings on paperkit where they have screens.
+7. Shared keyboard component.
+8. Sudoku app (research best apps first with a sonnet subagent; logic.lua + golden tape; Shelf tile).
+9. Crossword app (same; needs keyboard; word list/clue source offline).
+Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
+
+## Emu notes
+- `./emu` from the worktree (HERE = worktree). Close app windows with
+  `./emu eval 'do local U=require("ui/uimanager"); local s=U._window_stack; if #s>1 then U:close(s[#s].widget) end return #s end'`
+  — never close everything (KOReader quits).
+- Kobo was unreachable (asleep) at 15:12; emu is the test target. Screenshots at 400 px.

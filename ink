@@ -22,7 +22,7 @@ Usage: ink [-d DEVICE] <command> [args]
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
   probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack, waveform (one line)
   render [OUT.png] [--max N]   paint the top window off screen and pull it (400 px); the screen is untouched
-  install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
+  install [shelf|paperkit|patches|all]  put Shelf (with the paper kit) and/or the speed patches on the device, restart if changed (all)
   inputs [N] [--out FILE]      the last N (50) gestures and keys Lukas made on the reader, as JSON lines
   type                         type on the reader with this keyboard (typewriter plugin); Ctrl-C ends
   find                         rescan the subnet for the device
@@ -605,17 +605,21 @@ def cmd_push(dev, args):
     dev.run(led_kick("O"), check=False)
 
 
+# Shelf needs the shared paper kit beside it.
+INSTALL_PLUGINS = {"shelf": ("shelf", "paperkit"), "paperkit": ("paperkit",), "all": ("shelf", "paperkit")}
+
+
 # Paths relative to the KOReader folder, mapped to local files.
 def install_files(what):
     files = {}
-    if what in ("shelf", "all"):
-        src = os.path.join(HERE, "shelf", "shelf.koplugin")
+    for name in INSTALL_PLUGINS.get(what, ()):
+        src = os.path.join(HERE, name, name + ".koplugin")
         for root, dirs, names in os.walk(src):
             for n in names:
                 if n == ".DS_Store":
                     continue
                 local = os.path.join(root, n)
-                files["plugins/shelf.koplugin/" + os.path.relpath(local, src)] = local
+                files[f"plugins/{name}.koplugin/" + os.path.relpath(local, src)] = local
     if what in ("patches", "all"):
         # The 2- prefix runs them after KOReader's UI is up; ink-eval is in too, ink needs it.
         for n in sorted(os.listdir(HERE)):
@@ -626,15 +630,16 @@ def install_files(what):
 
 def cmd_install(dev, args):
     what = args[0] if args else "all"
-    if len(args) > 1 or what not in ("shelf", "patches", "all"):
-        die("install takes shelf, patches or all")
+    if len(args) > 1 or what not in ("shelf", "paperkit", "patches", "all"):
+        die("install takes shelf, paperkit, patches or all")
     files = install_files(what)
     wanted = {}
     for rel, local in files.items():
         with open(local, "rb") as f:
             wanted[rel] = hashlib.md5(f.read()).hexdigest()
     # Stale files in the old plugin folder count as a change, so the folder is listed whole.
-    listing = "find plugins/shelf.koplugin -type f 2>/dev/null; " if what != "patches" else ""
+    folders = " ".join(f"plugins/{n}.koplugin" for n in INSTALL_PLUGINS.get(what, ()))
+    listing = f"find {folders} -type f 2>/dev/null; " if folders else ""
     patches = [r for r in wanted if r.startswith("patches/")]
     if patches:
         listing += "ls " + " ".join(shlex.quote(r) for r in patches) + " 2>/dev/null; "
@@ -652,7 +657,7 @@ def cmd_install(dev, args):
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for rel, local in files.items():
             tar.add(local, arcname=rel)
-    clear = "rm -rf plugins/shelf.koplugin && " if what != "patches" else ""
+    clear = f"rm -rf {folders} && " if folders else ""
     dev.run(f"cd {dev.paths['koreader']} && {clear}mkdir -p patches plugins && tar xf -",
             stdin=buf.getvalue(), binary=True)
     changed = sorted(r for r in wanted if have.get(r) != wanted[r]) + sorted(r for r in have if r not in wanted)

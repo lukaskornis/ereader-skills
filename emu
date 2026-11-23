@@ -8,7 +8,7 @@ APP="${EMU_APP:-$HOME/Applications/KOReader.app}"
 DATA="${EMU_HOME:-$HOME/Library/Application Support/koreader-emu}"
 LOG="$DATA/emu.log"
 KICK=/tmp/emu-kick.txt SCRIPT=/tmp/emu-eval.lua OUT=/tmp/emu-eval.out READY=/tmp/emu-ready
-PLUGINS="shelf/shelf.koplugin glow/glow.koplugin"
+PLUGINS="$(cd "$HERE" && ls -d */*.koplugin)"
 SHOT_MAX=400
 
 die() { echo "emu: $*" >&2; exit 1; }

@@ -1,0 +1,34 @@
+# Paper kit
+
+The shared component library for every paper-style KOReader app (rules in `ui-style.md`). Ships as the plugin
+`paperkit.koplugin`, which does nothing on its own; apps require `paper.*` from it.
+
+## Parts
+- `paper/kit.lua`: `Kit.new(icon_dir)` — units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), the four
+  text sizes, icons, box, raised button, patterns, ticked bar, stepper button, toggle, segments, the top bar, and
+  `Kit.Input` (taps, holds, steps, drags; repaints refresh only changed pixels, A2 for black and white).
+- `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (and `actions`, icon names for the bar),
+  override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
+  `onAction(i)` gets the bar's action taps. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
+- `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.
+
+## Live top bar
+Back chevron and title; action icons; clock, Wi-Fi, battery icon and number. No polling: the clock repaints at
+each minute boundary (one scheduled task, dropped on suspend, rescheduled on resume); Wi-Fi and battery repaint on
+`NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A tap on Wi-Fi toggles it (readers with a
+Wi-Fi toggle only; the emulator has none). A repaint only happens while the page is on top.
+
+## Using it from an app
+While a plugin loads, KOReader's `package.path` holds only that plugin, so the app adds the kit at the top of
+`main.lua`:
+
+    local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+    local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+    if not package.path:find("paperkit.koplugin", 1, true) then
+        package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+    end
+
+then `require("paper.page")`. `ink reload <app>` and `emu reload <app>` also drop `paper.*`, so kit edits land.
+
+## Deploy
+`ink install shelf` (or `paperkit`) puts it on the device; `emu` syncs every `*/*.koplugin`.
