@@ -13,6 +13,10 @@ local _ = require("gettext")
 
 local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
 package.path = plugin_dir .. "/?.lua;" .. package.path
+-- The shared paper kit (paperkit/paperkit.md); while a plugin loads, package.path holds only that plugin.
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = plugin_dir:match("^(.*/)[^/]+$") .. "paperkit.koplugin/?.lua;" .. package.path
+end
 local Covers = require("covers")
 local Library = require("library")
 local Power = require("power")
@@ -95,7 +99,6 @@ function Shelf:onShowShelf()
         ui = self.ui,
         library = self.library,
         root = home,
-        plugin_path = plugin_dir,
         extract_missing = function() self:extractMissing() end,
         close_callback = function() self.widget = nil end,
     }

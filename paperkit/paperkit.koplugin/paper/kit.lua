@@ -10,6 +10,7 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local IconWidget = require("ui/widget/iconwidget")
 local NetworkMgr = require("ui/network/manager")
+local Clock = require("paper.clock")
 local RenderText = require("ui/rendertext")
 local UIManager = require("ui/uimanager")
 local Screen = Device.screen
@@ -73,13 +74,17 @@ function Kit:text(bb, str, role, x, baseline, anchor, color)
     return w
 end
 
+function Kit:iconFile(name)
+    local file = self.icon_dir and self.icon_dir .. "/" .. name .. ".svg"
+    if file and lfs.attributes(file, "mode") then return file end
+    return ICONS .. "/" .. name .. ".svg"
+end
+
 function Kit:icon(bb, name, x, y, size, invert)
     local key = name .. size .. (invert and "i" or "")
     local w = self.icons[key]
     if not w then
-        local file = self.icon_dir and self.icon_dir .. "/" .. name .. ".svg"
-        if not (file and lfs.attributes(file, "mode")) then file = ICONS .. "/" .. name .. ".svg" end
-        w = IconWidget:new{ file = file, width = size, height = size,
+        w = IconWidget:new{ file = self:iconFile(name), width = size, height = size,
             alpha = true, invert = invert }
         self.icons[key] = w
     end
@@ -158,9 +163,10 @@ local function batteryIcon(capacity, charging)
 end
 
 -- The shared top bar: back chevron and title, then the screen's action icons, time, Wi-Fi and battery level.
--- actions: list of icon names, drawn right to left before the clock. Returns the tap rects
--- { back, wifi, actions = { [i] = rect } }; each covers at least the touch size.
-function Kit:topBar(bb, title, actions)
+-- actions: list of icon names, drawn right to left before the clock. opts.back = false drops the chevron (a home
+-- screen). The clock hides while the device time can't be trusted (paper/clock.lua). Returns the tap rects
+-- { back, wifi, battery, actions = { [i] = rect } }; each covers at least the touch size.
+function Kit:topBar(bb, title, actions, opts)
     local G, ic = self:px(Kit.G), self:px(20)
     local h = self:px(Kit.TOPBAR)
     bb:paintRect(0, 0, self.w, h, WHITE)
@@ -168,26 +174,55 @@ function Kit:topBar(bb, title, actions)
     local iy = base - ic + self:px(3)
     -- The battery body ends 17/24 down its box, so that line sits on the number's baseline.
     local by = base - math.floor(ic * 17 / 24 + 0.5)
-    self:icon(bb, "chevron-left", G, iy, ic)
-    self:text(bb, title, "title", G + ic + self:px(8), base)
+    local back = not (opts and opts.back == false)
+    local title_x = back and G + ic + self:px(8) or G
+    if back then self:icon(bb, "chevron-left", G, iy, ic) end
+    self:text(bb, title, "title", title_x, base)
     local pd = Device:getPowerDevice()
     local capacity = pd:getCapacity()
     local x = self.w - G - self:text(bb, tostring(capacity), "normal", self.w - G, base, "end")
     x = x - self:px(4) - ic
     self:icon(bb, batteryIcon(capacity, pd:isCharging()), x, by, ic)
+    local rects = { battery = { x = x - self:px(2), y = 0, w = self.w - x + self:px(2), h = h }, actions = {} }
     x = x - self:px(8) - ic
     self:icon(bb, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", x, iy, ic)
-    local rects = { wifi = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }, actions = {} }
-    local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
-    x = x - self:px(8) - self:text(bb, clock, "normal", x - self:px(8), base, "end")
+    rects.wifi = { x = x - self:px(10), y = 0, w = ic + self:px(16), h = h }
+    if Clock.trusted() then
+        local clock = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
+        x = x - self:px(8) - self:text(bb, clock, "normal", x - self:px(8), base, "end")
+    end
     for i, name in ipairs(actions or {}) do
         x = x - self:px(Kit.G + 4) - ic
         self:icon(bb, name, x, iy, ic)
         rects.actions[i] = { x = x - self:px(8), y = 0, w = ic + self:px(16), h = h }
     end
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
-    rects.back = { x = 0, y = 0, w = G + ic + self:px(8) + self:textWidth(title, "title"), h = h }
+    rects.back = back and { x = 0, y = 0, w = title_x + self:textWidth(title, "title"), h = h } or nil
     return rects
+end
+
+-- Icons carry alpha, so a chosen button is painted black on white and then inverted inside its border.
+local function invertInside(self, bb, x, y, w, h)
+    bb:invertRect(x + self.line, y + self.line, w - 2 * self.line, h - 2 * self.line)
+end
+
+-- A raised button with one centred icon; on = chosen (inverted), as in a bottom nav.
+function Kit:iconButton(bb, x, y, w, h, icon, on)
+    local r = self:raised(bb, x, y, w, h)
+    local s = self:px(24)
+    self:icon(bb, icon, x + math.floor((w - s) / 2), y + math.floor((h - s) / 2), s)
+    if on then invertInside(self, bb, x, y, w, h) end
+    return r
+end
+
+-- A raised app tile: big icon over a subtitle label.
+function Kit:tile(bb, x, y, w, h, icon, label)
+    local r = self:raised(bb, x, y, w, h)
+    local s = self:px(32)
+    local mid = x + math.floor(w / 2)
+    self:icon(bb, icon, mid - math.floor(s / 2), y + self:px(Kit.G), s)
+    self:text(bb, label, "subtitle", mid, y + h - self:px(Kit.G), "middle")
+    return r
 end
 
 -- A small raised square with a minus or plus, the height of a bar.

@@ -1,5 +1,5 @@
 --[[--
-Header clock: "14:05 Mon", shown only while the device time can be trusted.
+Top bar clock: shown only while the device time can be trusted.
 A reset clock fails the year guard; when online, one HEAD to bookdrop.cc compares
 the device time with the server's Date header. The verdict lasts until KOReader restarts.
 --]]--
@@ -59,12 +59,12 @@ function Clock.check()
     socketutil:reset_timeout()
     local server = headers and headers.date and parseHttpDate(headers.date)
     if not server then
-        logger.warn("shelf: clock check failed", code)
+        logger.warn("paper: clock check failed", code)
         return
     end
     local skew = os.time() - server
     Clock.verified = math.abs(skew) <= MAX_SKEW_SECONDS
-    logger.info("shelf: clock skew", skew, "trusted", Clock.verified)
+    logger.info("paper: clock skew", skew, "trusted", Clock.verified)
 end
 
 function Clock.text()

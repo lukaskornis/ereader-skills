@@ -41,8 +41,10 @@ local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
+local Widget = require("ui/widget/widget")
 local Bookdrop = require("bookdrop")
-local Clock = require("clock")
+local Clock = require("paper.clock")
+local Kit = require("paper.kit")
 local Library = require("library")
 local Power = require("power")
 local Profile = require("profile")
@@ -53,7 +55,7 @@ local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
 local LIGHT = Blitbuffer.COLOR_LIGHT_GRAY
 local GREY = Blitbuffer.COLOR_DARK_GRAY
-local SERIF = "NotoSerif-Regular.ttf"
+local SERIF = "NotoSerif-Bold.ttf"
 local SERIF_BOLD = "NotoSerif-Bold.ttf"
 local SEND_POLL_SECONDS = 5
 local SEND_RATE_LIMIT_SECONDS = 60
@@ -108,13 +110,23 @@ local ShelfWidget = InputContainer:extend{
     library = nil, -- Library instance
     extract_missing = nil, -- called after a reload that found books without metadata
     ui = nil, -- FileManager
-    plugin_path = nil,
 }
+
+-- Paints kit components straight into the page; paint returns { { r, tap } } and taps hit those rects.
+local KitPaint = Widget:extend{ w = 0, h = 0, paint = nil, rects = {} }
+
+function KitPaint:getSize() return Geom:new{ w = self.w, h = self.h } end
+
+function KitPaint:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.w, h = self.h }
+    self.rects = self.paint(bb, x, y) or {}
+end
 
 function ShelfWidget:init()
     self.width = Screen:getWidth()
     self.height = Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
+    self.kit = Kit.new()
     self.u = self.width / 300
     self.font_scale = Screen:scaleBySize(1000) / 1000
     self.line_w = math.max(1, math.floor(self.u * 0.5))
@@ -146,10 +158,9 @@ end
 function ShelfWidget:icon(name, units)
     local size = self:px(units)
     return IconWidget:new{
-        file = self.plugin_path .. "/icons/shelf." .. name .. ".svg",
+        file = self.kit:iconFile(name),
         width = size,
         height = size,
-        -- The white ".on" icons sit on black; without alpha their transparent parts paint white.
         alpha = true,
     }
 end
@@ -189,6 +200,18 @@ function ShelfWidget:tappable(widget, callback, opts)
     return frame
 end
 
+-- A kit-painted area; inert ones take no taps (a toggle inside a tappable popup row).
+function ShelfWidget:kitArea(w, h, paint, inert)
+    local area = KitPaint:new{ w = w, h = h, paint = paint }
+    if inert then return area end
+    table.insert(self.hits, { frame = area, callback = function(ges)
+        for _, t in ipairs(area.rects) do
+            if Kit.hit(t.r, ges.pos.x, ges.pos.y) then return t.tap() end
+        end
+    end })
+    return area
+end
+
 function ShelfWidget:hline(color)
     return LineWidget:new{
         background = color or BLACK,
@@ -208,105 +231,51 @@ function ShelfWidget:cycleView()
     self:setView(VIEWS[1][1])
 end
 
-function ShelfWidget:headerButton(widget, callback, on)
-    return self:tappable(
-        FrameContainer:new{ padding = self:px(1), padding_left = self:px(2), padding_right = self:px(2),
-            bordersize = 0, background = on and BLACK or nil, widget },
-        callback)
-end
-
-local function batteryIcon(capacity, charging)
-    if charging then return "battery-charging" end
-    if capacity >= 88 then return "battery-4" end
-    if capacity >= 63 then return "battery-3" end
-    if capacity >= 38 then return "battery-2" end
-    if capacity >= 13 then return "battery-1" end
-    return "battery"
-end
-
--- Sort, Wi-Fi, light and battery; each opens its popup (sort flips).
-function ShelfWidget:buildStatus()
-    local group = HorizontalGroup:new{ align = "center" }
-    local gap = self:px(1)
-    local function add(widget)
-        if #group > 0 then table.insert(group, HorizontalSpan:new{ width = gap }) end
-        table.insert(group, widget)
-    end
-    if not (self.show_apps or self.show_send) then
-        add(self:headerButton(self:icon(self.sort_mode == "new" and "sparkles" or "history", 14),
-            function() self:setSort(self.sort_mode == "new" and "read" or "new") end))
-    end
-    add(self:headerButton(self:icon(NetworkMgr:isWifiOn() and "wifi" or "wifi-off", 14),
-        function() self:togglePopup("wifi") end))
-    if Device:hasFrontlight() then
-        add(self:headerButton(self:icon("sun", 14), function() self:togglePopup("light") end))
-    end
-    local pd = Device:getPowerDevice()
-    local capacity = pd:getCapacity()
-    local battery = HorizontalGroup:new{ align = "center",
-        self:icon(batteryIcon(capacity, pd:isCharging()), 14),
-        HorizontalSpan:new{ width = self:px(1) },
-        TextWidget:new{ text = capacity .. "%", face = self:face(10) },
-    }
-    if Power.saving() then
-        table.insert(battery, HorizontalSpan:new{ width = self:px(1) })
-        table.insert(battery, self:icon("leaf", 10))
-    end
-    add(self:headerButton(battery, function() self:togglePopup("battery") end))
-    return group
-end
-
+-- The shared top bar. Library is home, so no back chevron; Apps and Send go back. Wi-Fi, battery and the sun open
+-- popups; the leaf shows power save. Library adds the sort and view icons.
 function ShelfWidget:buildHeader()
-    local h = self:px(31)
-    local pad = self:px(10)
-    local right = HorizontalGroup:new{ align = "center" }
-    if not (self.show_apps or self.show_send) then
-        -- One icon for the current view; tap cycles covers, tiles, names.
+    local k = self.kit
+    local home = not (self.show_apps or self.show_send)
+    local icons, taps = {}, {}
+    local function action(icon, tap)
+        icons[#icons + 1] = icon
+        taps[#taps + 1] = tap
+    end
+    if Power.saving() then action("leaf", function() self:togglePopup("battery") end) end
+    if Device:hasFrontlight() then action("sun", function() self:togglePopup("light") end) end
+    if home then
+        action(self.sort_mode == "new" and "sparkles" or "history",
+            function() self:setSort(self.sort_mode == "new" and "read" or "new") end)
         local view = VIEWS[1]
         for _, v in ipairs(VIEWS) do
             if v[1] == self.view then view = v end
         end
-        table.insert(right, self:headerButton(self:icon(view[2], 14), function() self:cycleView() end))
-        table.insert(right, HorizontalSpan:new{ width = self:px(1) })
+        action(view[2], function() self:cycleView() end)
     end
-    table.insert(right, self:buildStatus())
-    if self.show_send then
-        table.insert(right, HorizontalSpan:new{ width = self:px(6) })
-        table.insert(right, self:tappable(self:icon("x", 16), function() self:closeSend() end))
-    end
-    local text = self.show_send and "Send" or self.show_apps and "Apps" or "Library"
-    local title_row = HorizontalGroup:new{ align = "center", HorizontalSpan:new{ width = pad },
-        TextWidget:new{ text = text, face = self:face(15) } }
-    if Clock.trusted() then
-        table.insert(title_row, HorizontalSpan:new{ width = self:px(6) })
-        table.insert(title_row, TextWidget:new{ text = Clock.text(), face = self:face(11), fgcolor = GREY })
-    end
-    local title = LeftContainer:new{ dimen = Geom:new{ w = self.width, h = h }, title_row }
-    self.header_spare = self.width - 2 * pad - title_row:getSize().w - right:getSize().w
-    return OverlapGroup:new{
-        dimen = Geom:new{ w = self.width, h = h },
-        title,
-        RightContainer:new{ dimen = Geom:new{ w = self.width, h = h },
-            HorizontalGroup:new{ right, HorizontalSpan:new{ width = pad } } },
-    }
+    local title = self.show_send and "Send" or self.show_apps and "Apps" or "Library"
+    return self:kitArea(self.width, k:px(Kit.TOPBAR), function(bb)
+        local bar = k:topBar(bb, title, icons, { back = not home })
+        local list = {
+            { r = bar.wifi, tap = function() self:togglePopup("wifi") end },
+            { r = bar.battery, tap = function() self:togglePopup("battery") end },
+        }
+        if bar.back then
+            list[#list + 1] = { r = bar.back, tap = function()
+                if self.show_send then self:closeSend() else self:showLibrary() end
+            end }
+        end
+        for i, r in ipairs(bar.actions) do list[#list + 1] = { r = r, tap = taps[i] } end
+        return list
+    end)
 end
 
 -- Popups: a bordered box under the header's right edge. Rows are split by thin grey lines.
-local POPUP_W = 170
+local POPUP_W = 190
 local ROW_H = 24
 
 function ShelfWidget:switch(on)
-    local w, h, knob = self:px(24), self:px(13), self:px(9)
-    local inset = math.floor((h - 2 * self.line_w - knob) / 2)
-    local dot = FrameContainer:new{ padding = 0, bordersize = 0, radius = math.floor(knob / 2),
-        background = on and WHITE or BLACK,
-        CenterContainer:new{ dimen = Geom:new{ w = knob, h = knob }, HorizontalSpan:new{ width = 0 } } }
-    local place = on and RightContainer or LeftContainer
-    return FrameContainer:new{ padding = 0, bordersize = self.line_w, color = BLACK, radius = math.floor(h / 2),
-        background = on and BLACK or WHITE,
-        place:new{ dimen = Geom:new{ w = w - 2 * self.line_w, h = h - 2 * self.line_w },
-            HorizontalGroup:new{ HorizontalSpan:new{ width = on and 0 or inset }, dot,
-                HorizontalSpan:new{ width = on and inset or 0 } } } }
+    local k = self.kit
+    return self:kitArea(k:px(52), k:px(26), function(bb, x, y) k:toggle(bb, x, y, on) end, true)
 end
 
 -- label left, widget right, one popup row tall.
@@ -662,14 +631,22 @@ function ShelfWidget:buildHero()
         function() self:openBook(book) end, { book = book })
 end
 
--- Grid of 2:3 covers; as many rows as fit. label_units nil means no title on blank covers.
-function ShelfWidget:buildGrid(body_h, cols, gap_h, gap_v, top_gap, label_units)
+-- Grid of 2:3 covers; as many rows as fit, at least min_rows (covers shrink, centred, when the screen is short).
+-- label_units nil means no title on blank covers.
+function ShelfWidget:buildGrid(body_h, cols, gap_h, gap_v, top_gap, label_units, min_rows)
     local pad = self:px(10)
     local line_h, line_gap = self:px(3), self:px(3)
     local cover_w = math.floor((self.width - 2 * pad - (cols - 1) * gap_h) / cols)
     local cover_h = math.floor(cover_w * 1.5)
     local cell_h = cover_h + line_gap + line_h
     local rows = math.max(1, math.floor((body_h - top_gap + gap_v) / (cell_h + gap_v)))
+    if rows < min_rows then
+        rows = min_rows
+        cell_h = math.floor((body_h - top_gap - (rows - 1) * gap_v) / rows)
+        cover_h = cell_h - line_gap - line_h
+        cover_w = math.floor(cover_h / 1.5)
+        pad = math.floor((self.width - cols * cover_w - (cols - 1) * gap_h) / 2)
+    end
     local per_page = rows * cols
     self:setPaging(per_page)
     local grid = VerticalGroup:new{ align = "left" }
@@ -700,16 +677,16 @@ function ShelfWidget:buildGrid(body_h, cols, gap_h, gap_v, top_gap, label_units)
     return grid
 end
 
--- 4 across with titles on blank covers; 2 rows under the hero, 3 without it.
+-- 4 across with titles on blank covers; at least 2 rows under the hero, 3 without it.
 function ShelfWidget:buildCovers(body_h)
     -- The hero brings its own bottom padding; without it the grid needs a top gap.
     local top_gap = self.current and 0 or self:px(8)
-    return self:buildGrid(body_h, 4, self:px(8), self:px(6), top_gap, 8)
+    return self:buildGrid(body_h, 4, self:px(8), self:px(6), top_gap, 8, self.current and 2 or 3)
 end
 
--- 5 across, no text; 3 rows under the strip (tighter gaps since the page count took 9 units).
+-- 5 across, no text; at least 3 rows under the strip.
 function ShelfWidget:buildTiles(body_h)
-    return self:buildGrid(body_h, 5, self:px(6), self:px(5), self:px(6), nil)
+    return self:buildGrid(body_h, 5, self:px(6), self:px(5), self:px(6), nil, 3)
 end
 
 function ShelfWidget:setPaging(per_page)
@@ -717,87 +694,61 @@ function ShelfWidget:setPaging(per_page)
     self.page = math.min(math.max(1, self.page), self.page_count)
 end
 
+-- Bottom nav: raised icon buttons, the current place inverted.
+function ShelfWidget:footerHeight()
+    return self.kit:px(Kit.BUTTON + Kit.SHADOW + Kit.G)
+end
+
 function ShelfWidget:buildFooter()
-    local h = self:px(27)
-    local pad = self:px(12)
+    local k = self.kit
+    local G = k:px(Kit.G)
     local items = {
-        self:tappable(self:icon("search", 16), function() self:showSearch() end),
-        self:tappable(self:icon("folder", 16), function() self:showFolders() end),
-        self:tappable(self:footerIcon("books", not self.show_apps), function() self:showLibrary() end),
-        self:tappable(self:footerIcon("apps", self.show_apps), function() self:showApps() end),
-        self:tappable(self:icon("settings", 16), function() self:showSettings() end),
+        { "search", false, function() self:showSearch() end },
+        { "folder", false, function() self:showFolders() end },
+        { "books", not self.show_apps, function() self:showLibrary() end },
+        { "apps", self.show_apps, function() self:showApps() end },
+        { "settings", false, function() self:showSettings() end },
     }
-    local used = 0
-    for _, w in ipairs(items) do used = used + w:getSize().w end
-    local gap = math.floor((self.width - 2 * pad - used) / (#items - 1))
-    local row = HorizontalGroup:new{ align = "center", HorizontalSpan:new{ width = pad } }
-    for i, w in ipairs(items) do
-        table.insert(row, w)
-        if i < #items then table.insert(row, HorizontalSpan:new{ width = gap }) end
-    end
-    return LeftContainer:new{ dimen = Geom:new{ w = self.width, h = h }, row }
-end
-
-function ShelfWidget:footerIcon(name, on)
-    return FrameContainer:new{ padding = self:px(1), padding_left = self:px(3), padding_right = self:px(3),
-        bordersize = 0, background = on and BLACK or nil,
-        self:icon(on and name .. ".on" or name, 16) }
-end
-
-function ShelfWidget:appTile(size, icon, label, callback)
-    return self:tappable(CenterContainer:new{
-        dimen = Geom:new{ w = size - 2 * self.line_w, h = size - 2 * self.line_w },
-        VerticalGroup:new{ align = "center",
-            self:icon(icon, 30),
-            VerticalSpan:new{ width = self:px(4) },
-            TextWidget:new{ text = label, face = self:face(11) },
-        },
-    }, callback, { bordersize = self.line_w })
-end
-
-function ShelfWidget:buildApps()
-    local pad = self:px(10)
-    local gap = self:px(8)
-    local size = math.floor((self.width - 2 * pad - 3 * gap) / 4)
-    local tiles = {}
-    if self.ui.typewriter then
-        tiles[#tiles + 1] = self:appTile(size, "typography", "Writer", function() self.ui.typewriter:open() end)
-    end
-    if self.ui.wordsearch then
-        tiles[#tiles + 1] = self:appTile(size, "wordsearch", "Word search", function() self.ui.wordsearch:open() end)
-    end
-    if self.ui.minesweeper then
-        tiles[#tiles + 1] = self:appTile(size, "bomb", "Mines", function() self.ui.minesweeper:open() end)
-    end
-    if self.ui.sleepquote then
-        tiles[#tiles + 1] = self:appTile(size, "moon", "Sleep", function() self.ui.sleepquote:open() end)
-    end
-    if self.ui.glow then
-        tiles[#tiles + 1] = self:appTile(size, "bulb", "Glow", function() self.ui.glow:open() end)
-    end
-    if self.ui.claudechat then
-        tiles[#tiles + 1] = self:appTile(size, "claude", "Claude", function() self.ui.claudechat:open() end)
-    end
-    if self.ui.books then
-        tiles[#tiles + 1] = self:appTile(size, "books-online", "Books", function() self.ui.books:open() end)
-    end
-    tiles[#tiles + 1] = self:appTile(size, NetworkMgr:isWifiOn() and "wifi" or "wifi-off", "Wi-Fi",
-        function() self:toggleWifi() end)
-    tiles[#tiles + 1] = self:appTile(size, "book-download", "Send", function() self:openSend() end)
-    tiles[#tiles + 1] = self:appTile(size, "history", "History", function() self:showHistory() end)
-    local grid = VerticalGroup:new{ align = "left" }
-    local row
-    for i, tile in ipairs(tiles) do
-        if (i - 1) % 4 == 0 then
-            table.insert(grid, VerticalSpan:new{ width = i == 1 and self:px(12) or gap })
-            row = HorizontalGroup:new{ HorizontalSpan:new{ width = pad } }
-            table.insert(grid, row)
-        else
-            table.insert(row, HorizontalSpan:new{ width = gap })
+    return self:kitArea(self.width, self:footerHeight(), function(bb, _, y)
+        local list = {}
+        for i, it in ipairs(items) do
+            local x = G + math.floor((self.width - G) * (i - 1) / #items)
+            local w = G + math.floor((self.width - G) * i / #items) - G - x
+            list[i] = { r = k:iconButton(bb, x, y, w, k:px(Kit.BUTTON), it[1], it[2]), tap = it[3] }
         end
-        table.insert(row, tile)
-    end
-    return grid
+        return list
+    end)
+end
+
+-- Raised app tiles, three a row.
+function ShelfWidget:buildApps()
+    local apps = {}
+    local function add(icon, label, tap) apps[#apps + 1] = { icon, label, tap } end
+    local ui = self.ui
+    if ui.typewriter then add("typography", "Writer", function() ui.typewriter:open() end) end
+    if ui.wordsearch then add("wordsearch", "Word search", function() ui.wordsearch:open() end) end
+    if ui.minesweeper then add("bomb", "Mines", function() ui.minesweeper:open() end) end
+    if ui.sleepquote then add("moon", "Sleep", function() ui.sleepquote:open() end) end
+    if ui.glow then add("bulb", "Glow", function() ui.glow:open() end) end
+    if ui.claudechat then add("claude", "Claude", function() ui.claudechat:open() end) end
+    if ui.books then add("books-online", "Books", function() ui.books:open() end) end
+    add(NetworkMgr:isWifiOn() and "wifi" or "wifi-off", "Wi-Fi", function() self:toggleWifi() end)
+    add("book-download", "Send", function() self:openSend() end)
+    add("history", "History", function() self:showHistory() end)
+    local k = self.kit
+    local G, cols = k:px(Kit.G), 3
+    local tile_w = math.floor((self.width - (cols + 1) * G) / cols)
+    local tile_h, step_h = k:px(84), k:px(84 + Kit.SHADOW + Kit.G)
+    local rows = math.ceil(#apps / cols)
+    return self:kitArea(self.width, G + rows * step_h, function(bb, _, y)
+        local list = {}
+        for i, a in ipairs(apps) do
+            local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
+            local x = G + c * (tile_w + G)
+            list[i] = { r = k:tile(bb, x, y + G + r * step_h, tile_w, tile_h, a[1], a[2]), tap = a[3] }
+        end
+        return list
+    end)
 end
 
 local function sizeText(bytes)
@@ -906,7 +857,7 @@ function ShelfWidget:rebuild()
     self.header_h = header:getSize().h
     self:scheduleClock()
     local covers = self.view == "covers"
-    local top = VerticalGroup:new{ align = "left", header, self:hline() }
+    local top = VerticalGroup:new{ align = "left", header }
     if self.show_apps then
         -- No hero or strip.
     elseif covers then
@@ -919,7 +870,7 @@ function ShelfWidget:rebuild()
             table.insert(top, self:hline())
         end
     end
-    local footer_h = self:px(27) + self.line_w
+    local footer_h = self:footerHeight()
     -- Kept tight: two cover rows under the hero need all but ~2 units of the rest.
     local count_h = self:px(9)
     local body_h = self.height - top:getSize().h - footer_h - count_h
@@ -944,7 +895,6 @@ function ShelfWidget:rebuild()
             top,
             TopContainer:new{ dimen = Geom:new{ w = self.width, h = body_h }, body },
             self:buildPageCount(count_h),
-            self:hline(),
             footer,
         },
     }
@@ -1189,7 +1139,7 @@ function ShelfWidget:buildLevel()
             TextWidget:new{ text = tostring(math.floor(level.fraction * 100 + 0.5)), face = self:face(10) } },
     }
     local box = FrameContainer:new{ padding = self:px(5), padding_left = self:px(8), padding_right = self:px(8),
-        bordersize = self.line_w, color = BLACK, background = WHITE, radius = self:px(4), row }
+        bordersize = self.line_w, color = BLACK, background = WHITE, row }
     local size = box:getSize()
     local x, y = math.floor((self.width - size.w) / 2), self.header_h + self:px(6)
     box.overlap_offset = { x, y }
