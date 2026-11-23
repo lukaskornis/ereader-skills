@@ -130,6 +130,27 @@ cmd_tap() {
 require('ui/uimanager'):sendEvent(Event:new('Gesture', {ges = 'tap', pos = Geom:new{x = $1, y = $2, w = 0, h = 0}, time = require('ui/time').now()})) end"
 }
 
+# Raw finger frames through KOReader's own input pipeline (touch.lua), in real time; each answers with the gestures
+# GestureDetector made, once the last one is handled and painted.
+touch_lua() { r="$(eval_lua "return dofile('$HERE/touch.lua').$1")"; echo "$r"; case "$r" in error*) exit 1 ;; esac; }
+
+cmd_swipe() {
+    [ $# -eq 4 ] || [ $# -eq 5 ] || die "swipe needs X1 Y1 X2 Y2 [MS] in full-resolution pixels"
+    touch_lua "swipe($1, $2, $3, $4, ${5:-300})"
+}
+
+cmd_hold() {
+    [ $# -eq 2 ] || [ $# -eq 3 ] || die "hold needs X Y [MS] in full-resolution pixels"
+    touch_lua "hold($1, $2, ${3:-800})"
+}
+
+# FILE or - (stdin): one "x y ms" point per line, a blank line or / lifts. Or the points inline: x,y,ms ... / x,y,ms ...
+cmd_stroke() {
+    [ $# -gt 0 ] || die "stroke needs FILE, - or points x,y,ms ... (/ lifts)"
+    if [ "$1" = - ]; then pts="$(cat)"; elif [ $# -eq 1 ] && [ -f "$1" ]; then pts="$(cat "$1")"; else pts="$(printf '%s\n' "$@")"; fi
+    touch_lua "stroke([==[$pts]==])"
+}
+
 # Replays inputs recorded on the reader (ink inputs --out FILE) in virtual time: holds repeat, nothing waits.
 cmd_open() {
     [ $# -eq 1 ] || die "open needs a plugin NAME, like glow"
@@ -179,6 +200,9 @@ case "$cmd" in
     eval) cmd_eval "$@" ;;
     reload) cmd_reload "$@" ;;
     tap) cmd_tap "$@" ;;
+    swipe) cmd_swipe "$@" ;;
+    hold) cmd_hold "$@" ;;
+    stroke) cmd_stroke "$@" ;;
     replay) cmd_replay "$@" ;;
     open) cmd_open "$@" ;;
     panel) cmd_panel "$@" ;;
@@ -186,5 +210,5 @@ case "$cmd" in
     log) tail -n "${1:-40}" "$LOG" ;;
     show) eval_lua 'EMU.show(); return "shown"' ;;
     hide) eval_lua 'EMU.hide(); return "hidden"' ;;
-    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|panel on|shot|residue|off|test [NAME]|log [N]|show|hide" ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|swipe X1 Y1 X2 Y2 [MS]|hold X Y [MS]|stroke FILE|-|replay FILE|open NAME|panel on|shot|residue|off|test [NAME]|log [N]|show|hide" ;;
 esac

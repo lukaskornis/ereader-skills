@@ -10,6 +10,15 @@ local SDL = require("ffi/SDL3")
 local KICK_NAME = "/emu-kick.txt"
 local SCRIPT, OUT = "/tmp/emu-eval.lua", "/tmp/emu-eval.out"
 
+local function answer(ok, result)
+    local f = io.open(OUT .. ".part", "w")
+    f:write(ok and "" or "error: ", tostring(result), "\n")
+    f:close()
+    os.rename(OUT .. ".part", OUT)
+end
+
+-- Code that answers later (a gesture playing in real time) returns EMU.wait() and calls EMU.answer(text) when done.
+local WAIT = {}
 local function run()
     local ok, result
     local chunk, err = loadfile(SCRIPT)
@@ -18,10 +27,8 @@ local function run()
     else
         ok, result = false, err
     end
-    local f = io.open(OUT .. ".part", "w")
-    f:write(ok and "" or "error: ", tostring(result), "\n")
-    f:close()
-    os.rename(OUT .. ".part", OUT)
+    if ok and result == WAIT then return end
+    answer(ok, result)
 end
 
 -- macOS clips a window to the display, so the screen is sized apart from it: an Aura One page (1404x1872)
@@ -67,6 +74,8 @@ local SHOWN = "/tmp/emu-shown"
 EMU = {
     hide = function() os.remove(SHOWN); SDL.SDL.SDL_HideWindow(SDL.screen) end,
     show = function() io.open(SHOWN, "w"):close(); SDL.SDL.SDL_ShowWindow(SDL.screen) end,
+    wait = function() return WAIT end,
+    answer = function(text) answer(true, text) end,
 }
 
 -- Runs once the first screen is up; `emu start` waits for this file instead of sleeping.
