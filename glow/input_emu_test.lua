@@ -1,7 +1,6 @@
 -- Glow panel input on the emulator, in virtual time: `./emu eval - < glow/input_emu_test.lua`.
 -- Drives the panel's gesture handlers directly and runs scheduled ticks by hand, so it takes milliseconds.
 local UIManager = require("ui/uimanager")
-local time = require("ui/time")
 local FM = require("apps/filemanager/filemanager").instance
 FM.glow.open()
 local panel = UIManager._window_stack[#UIManager._window_stack].widget
@@ -9,26 +8,7 @@ assert(panel.name == "glow_panel", "panel not on top")
 local powerd = require("device"):getPowerDevice()
 
 local bb
-local queue, now = {}, time.now()
-local real = { scheduleIn = UIManager.scheduleIn, unschedule = UIManager.unschedule, now = time.now }
-UIManager.scheduleIn = function(_, s, f) table.insert(queue, { t = now + time.s(s), f = f }) end
-UIManager.unschedule = function(_, f)
-    for i = #queue, 1, -1 do if queue[i].f == f then table.remove(queue, i) end end
-end
-time.now = function() return now end
-local function advance(s)
-    local stop = now + time.s(s)
-    while true do
-        table.sort(queue, function(a, b) return a.t < b.t end)
-        local q = queue[1]
-        if not q or q.t > stop then break end
-        table.remove(queue, 1)
-        now = q.t
-        q.f()
-        panel:paintTo(bb, 0, 0)
-    end
-    now = stop
-end
+local advance, restore = dofile(EMU_HERE .. "/replay.lua").clock(function() panel:paintTo(bb, 0, 0) end)
 
 bb = require("ffi/blitbuffer").new(panel.dimen.w, panel.dimen.h)
 local function paint() panel:paintTo(bb, 0, 0) end
@@ -84,7 +64,7 @@ local pcall_ok, err = pcall(function()
     act("onPanRelease", ges({ x = bar.x + math.floor(bar.w * 0.5), y = p.y }))
     check("drag from a button", B() == 50, B())
 end)
-UIManager.scheduleIn, UIManager.unschedule, time.now = real.scheduleIn, real.unschedule, real.now
+restore()
 bb:free()
 UIManager:close(panel)
 if not pcall_ok then return "error: " .. tostring(err) end

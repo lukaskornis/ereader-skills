@@ -32,3 +32,7 @@ Test plugins on the Mac first; the Kobo is only for the final manual check. `emu
 - Taps are gesture events, not raw touches: swipes, holds and multi-touch need their own events (not added yet).
 - Wi-Fi is faked off; patches that touch device files (`/sys`, `/dev`) do nothing.
 - Rendering is RGB greyed, not the 8-bit panel; covers and dithering can look slightly different.
+
+## Lukas's inputs
+- `patch-input-log.lua` (on the reader as `patches/2-input-log.lua`) appends every gesture and key he makes to `inputs.jsonl` in KOReader's folder, with the window it hit; 2 MB, then rotated to `.1`. ink's own taps are skipped (ink touches `/tmp/ink-driving`, anything within 2 s is its own).
+- `ink -d kobo inputs [N] [--out FILE]` pulls the last N. `emu replay FILE` plays them into the emulator in virtual time; `replay.lua` gives tests `load`, `play` and `clock` (virtual scheduleIn and time.now).

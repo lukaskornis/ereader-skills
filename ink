@@ -21,6 +21,7 @@ Usage: ink [-d DEVICE] <command> [args]
   probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack (one line of state)
   render [OUT.png] [--max N]   paint the top window off screen and pull it (400 px); the screen is untouched
   install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
+  inputs [N] [--out FILE]      the last N (50) gestures and keys Lukas made on the reader, as JSON lines
   type                         type on the reader with this keyboard (typewriter plugin); Ctrl-C ends
   find                         rescan the subnet for the device
 
@@ -310,12 +311,14 @@ def cmd_gesture(dev, gesture, args):
     args = args + defaults[len(args) - needed:]
     with open(os.path.join(HERE, "inject.lua"), "rb") as f:
         script = f.read()
-    r = dev.run(f"cd {dev.paths['koreader']} && {dev.fb_env()}./luajit - {INJECT_FB_ARGS} "
-                + " ".join([gesture] + args), stdin=script, binary=True)
+    # The marker keeps ink's own touches out of Lukas's input log.
+    r = dev.run(f"touch {DRIVING}; cd {dev.paths['koreader']} && {dev.fb_env()}./luajit - {INJECT_FB_ARGS} "
+                + " ".join([gesture] + args) + f"; touch {DRIVING}", stdin=script, binary=True)
     print(r.stdout.decode().strip())
 
 
 IDLE_OUT = "/tmp/ink-idle"
+DRIVING = "/tmp/ink-driving"
 # The hook's FIFO input device; with no KOReader reading it a write would block, so writes check first.
 KICK_FIFO = "/tmp/ink-kick"
 KICK_READY = f"[ -p {KICK_FIFO} ] && [ -n \"$(pgrep -f '[r]eader.lua')\" ]"
@@ -484,6 +487,23 @@ def cmd_type(dev, args):
     os.execvp("ssh", ["ssh", "-tt", "-e", "none", "-o", "LogLevel=QUIET"] + ssh[1:] + [remote])
 
 
+def cmd_inputs(dev, args):
+    out = None
+    if "--out" in args:
+        i = args.index("--out")
+        out = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    n = int(args[0]) if args else 50
+    r = dev.run(f"cat {dev.paths['koreader']}/inputs.jsonl.1 {dev.paths['koreader']}/inputs.jsonl 2>/dev/null | tail -n {n}")
+    text = r.stdout if isinstance(r.stdout, str) else r.stdout.decode()
+    if out:
+        with open(out, "w") as f:
+            f.write(text)
+        print(f"{out} {len(text.splitlines())} inputs")
+    else:
+        print(text, end="")
+
+
 def cmd_push(dev, args):
     dest = dev.paths["docs"]
     if "--to" in args:
@@ -521,7 +541,7 @@ def install_files(what):
     if what in ("patches", "all"):
         # The 2- prefix runs them after KOReader's UI is up; ink-eval is in too, ink needs it.
         for n in sorted(os.listdir(HERE)):
-            if n.startswith("patch-") and n.endswith(".lua"):
+            if n.startswith("patch-") and n.endswith(".lua") and not n.startswith("patch-emu-"):
                 files["patches/2-" + n[len("patch-"):]] = os.path.join(HERE, n)
     return files
 
@@ -745,7 +765,7 @@ def main():
         "tap": lambda d, a: cmd_gesture(d, "tap", a),
         "hold": lambda d, a: cmd_gesture(d, "hold", a),
         "swipe": lambda d, a: cmd_gesture(d, "swipe", a),
-        "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "probe": cmd_probe, "render": cmd_render, "type": cmd_type,
+        "inputs": cmd_inputs, "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "probe": cmd_probe, "render": cmd_render, "type": cmd_type,
         "install": cmd_install,
     }
     if command not in handlers:
