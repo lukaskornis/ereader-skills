@@ -118,6 +118,7 @@ local function clock(seconds)
 end
 
 local WordsPage = Page:extend{
+    edge_swipes = false, -- strokes or swipes are this page's input
     is_wordsearch = true,
     icon = "wordsearch",
     title = _("Word search"),

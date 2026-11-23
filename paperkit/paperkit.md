@@ -27,6 +27,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   Row actions go inline in the row (Claude chat's chats: a hold shows pencil and trash icon buttons at the row's right; trash becomes Delete + x), never a popup. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
+  Up or down swipes along the left or right edge run the reader's Gestures plugin actions there (frontlight, warmth) on every page (`Page:onGesture` before the page's own handlers); a page whose input is strokes or swipes sets `edge_swipes = false` (Sudoku, Crossword, Word search, Snake, the keyboard).
 - `paper/keyboard.lua`: `Keyboard.ask{ title, icon, hint, text, enter, layer, allow_empty, multiline, choices,
   onSubmit(text, picked), onCancel() }`, a Page for text input (KOReader's InputDialog replaced). Field under the bar
   (cursor; tap moves it to the nearest gap, hold clears), with clear beside it as an x icon button (dotted while empty), keys at the bottom filling up to 60 units a

@@ -24,6 +24,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - Input apps react on finger-down with no full repaints. Pure black and white: threshold every frame, so A2 shows it exactly and nothing flashes. Pencil-like live strokes. Keep the shape of the user's stroke when snapping (move it onto the target, straighten only as needed).
 - Progress as shapes that fill (hollow squares), not a bar plus "N left".
 - Network never blocks the UI: every request, download and upload runs in a subprocess (`FFIUtil.runInSubProcess`, polled with `scheduleIn`; see `Bookdrop.*Async` in the Shelf or the Books app's `net.lua`). The screen always says in words what it is doing and why it waits: "Turning on Wi-Fi…", "Getting a code…", "Downloading X… 1.2 MB", "Can't reach X. Retrying in 5 s." Never a screen that looks frozen. KOReader's own Wi-Fi start blocks a few seconds: show the status and `forceRePaint` before it (2026-11-22).
+- Network content has at least two sources; fall back automatically and say which one is in use (Books: Gutendex, then Open Library; gutenberg.org files, then the gutenberg.pglaf.org mirror).
 - On an open question he usually types a message instead of answering a picker: pick the default, say it in one line, go.
 
 - House style, components and token-lean mock rounds: `ui-style.md` (binding; read before any UI work).

@@ -19,7 +19,35 @@ local Page = InputContainer:extend{
     actions = nil,
     menu = nil,
     kit = nil,
+    edge_swipes = true, -- false on pages whose main input is strokes or swipes (games, the keyboard)
 }
+
+-- Up or down along a side edge runs what the reader's Gestures plugin has there (frontlight on the left, warmth on
+-- the right by default), as in a book; a full-screen page would swallow those swipes before the reader sees them.
+-- The dispatched events go to the top widget only, so the page lends them to the reader's UI while they run.
+function Page.edgeSwipe(window, ges)
+    if ges.ges ~= "swipe" or (ges.direction ~= "north" and ges.direction ~= "south") then return false end
+    local ui = require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
+    local data = ui and ui.gestures and ui.gestures.data
+    local gestures = data and (data.gesture_reader or data.gesture_fm)
+    if not gestures then return false end
+    local w = Screen:getWidth()
+    local left = G_defaults:readSetting("DSWIPE_ZONE_LEFT_EDGE")
+    local right = G_defaults:readSetting("DSWIPE_ZONE_RIGHT_EDGE")
+    local side = ges.pos.x < w * (left.x + left.w) and "left" or ges.pos.x >= w * right.x and "right"
+    if not side then return false end
+    local actions = gestures["one_finger_swipe_" .. side .. "_edge_" .. (ges.direction == "north" and "up" or "down")]
+    if not actions then return false end
+    window.active_widgets = { ui }
+    require("dispatcher"):execute(actions, { gesture = ges })
+    window.active_widgets = nil
+    return true
+end
+
+function Page:onGesture(ev)
+    if self.edge_swipes and Page.edgeSwipe(self, ev) then return true end
+    return InputContainer.onGesture(self, ev)
+end
 
 function Page:init()
     self.kit = self.kit or Kit.new()

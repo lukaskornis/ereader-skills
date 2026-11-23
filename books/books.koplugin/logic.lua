@@ -6,6 +6,14 @@ Everything takes already decoded tables (Gutendex JSON) and plain values.
 local Logic = {}
 
 Logic.API = "https://gutendex.com/books"
+-- Second catalogue: Open Library's search, limited to works with a Gutenberg id, so books, covers and EPUBs still
+-- come from Gutenberg's files (through the mirror when gutenberg.org is down).
+Logic.OL_API = "https://openlibrary.org/search.json"
+Logic.OL_FIELDS = "title,author_name,id_project_gutenberg,subject,language,first_publish_year"
+Logic.SOURCE_NAMES = { gutendex = "Gutendex", openlibrary = "Open Library" }
+-- Official Gutenberg mirror with the same /cache/epub/ paths; tried when www.gutenberg.org fails.
+Logic.MIRROR = "https://gutenberg.pglaf.org"
+Logic.EPUB_URL = "https://www.gutenberg.org/cache/epub/%d/pg%d-images-3.epub"
 Logic.COVER_URL = "https://www.gutenberg.org/cache/epub/%d/pg%d.cover.medium.jpg"
 Logic.API_PAGE_SIZE = 32 -- Gutendex returns 32 books a page
 Logic.CACHE_TTL = 6 * 3600 -- seconds an API response counts as fresh
@@ -77,6 +85,49 @@ function Logic.buildUrl(query)
     if query.page and query.page > 1 then parts[#parts + 1] = "page=" .. math.floor(query.page) end
     if #parts == 0 then return Logic.API end
     return Logic.API .. "?" .. table.concat(parts, "&")
+end
+
+-- Open Library's three-letter codes for the languages offered.
+local OL_LANG = { en = "eng", fr = "fre", de = "ger", es = "spa", it = "ita", pt = "por", nl = "dut", fi = "fin", ru = "rus" }
+local OL_LANG_BACK = {}
+for two, three in pairs(OL_LANG) do OL_LANG_BACK[three] = two end
+local OL_SORT = { popular = "readinglog", newest = "new" }
+
+--- The same query on Open Library: only works Gutenberg has, same page size, fixed parameter order.
+function Logic.buildOpenLibraryUrl(query)
+    query = query or {}
+    local q = {}
+    if query.search and query.search ~= "" then q[#q + 1] = query.search end
+    if query.topic and query.topic ~= "" then q[#q + 1] = 'subject:"' .. query.topic .. '"' end
+    q[#q + 1] = "id_project_gutenberg:*"
+    local lang = query.lang and OL_LANG[query.lang]
+    if lang then q[#q + 1] = "language:" .. lang end
+    local parts = { "q=" .. Logic.urlEncode(table.concat(q, " AND ")) }
+    parts[#parts + 1] = "sort=" .. (OL_SORT[query.sort or "popular"] or OL_SORT.popular)
+    parts[#parts + 1] = "fields=" .. Logic.urlEncode(Logic.OL_FIELDS)
+    parts[#parts + 1] = "limit=" .. Logic.API_PAGE_SIZE
+    if query.page and query.page > 1 then parts[#parts + 1] = "page=" .. math.floor(query.page) end
+    return Logic.OL_API .. "?" .. table.concat(parts, "&")
+end
+
+--- The catalogue URL for a source ("gutendex" or "openlibrary").
+function Logic.sourceUrl(source, query)
+    if source == "openlibrary" then return Logic.buildOpenLibraryUrl(query) end
+    return Logic.buildUrl(query)
+end
+
+--- The same file on the Gutenberg mirror, or nil when url is not a gutenberg.org file the mirror has.
+--- /ebooks/N.epub3.images style links (redirects on the main site) map to their /cache/epub/ files.
+function Logic.mirrorUrl(url)
+    if type(url) ~= "string" then return nil end
+    local path = url:match("^https?://www%.gutenberg%.org(/.*)$") or url:match("^https?://gutenberg%.org(/.*)$")
+    if not path then return nil end
+    if path:match("^/cache/epub/%d+/") then return Logic.MIRROR .. path end
+    local id, kind = path:match("^/ebooks/(%d+)(%.[%w%.]+)$")
+    local file = id and ({ [".epub3.images"] = "pg%s-images-3.epub", [".epub.images"] = "pg%s-images.epub",
+        [".epub.noimages"] = "pg%s.epub", [".epub"] = "pg%s.epub" })[kind]
+    if not file then return nil end
+    return Logic.MIRROR .. "/cache/epub/" .. id .. "/" .. string.format(file, id)
 end
 
 --- "en_US" or "en-GB" → "en"; anything unknown → "all".
@@ -175,8 +226,71 @@ function Logic.toBook(raw)
     }
 end
 
---- A decoded Gutendex page → { books, count, next_page }. next_page is nil on the last page.
+-- Open Library subjects are a long mixed list; keep plain topic words, not reading levels or tags.
+local function olSubjects(subjects)
+    local out, seen = {}, {}
+    for _, subject in ipairs(subjects or {}) do
+        local s = squash(subject)
+        local key = s:lower()
+        if s ~= "" and #s <= 40 and not s:find("[%d_,/]") and not seen[key] then
+            seen[key] = true
+            out[#out + 1] = s
+            if #out >= 6 then break end
+        end
+    end
+    return out
+end
+
+--- One Open Library work → the same record as toBook, keyed by its (lowest) Gutenberg id. nil without one.
+function Logic.olToBook(doc)
+    if type(doc) ~= "table" or type(doc.title) ~= "string" then return nil end
+    local id
+    for _, v in ipairs(doc.id_project_gutenberg or {}) do
+        local n = tonumber(v)
+        if n and (not id or n < id) then id = n end
+    end
+    if not id then return nil end
+    local name = doc.author_name and squash(doc.author_name[1]) or nil
+    local languages = {}
+    for _, code in ipairs(doc.language or {}) do
+        if OL_LANG_BACK[code] then languages[#languages + 1] = OL_LANG_BACK[code] end
+    end
+    table.sort(languages)
+    local last, rest = (name or ""):match("^(.-)%s*(%S+)$")
+    return {
+        id = id,
+        title = squash(doc.title),
+        author = name or "Unknown",
+        author_sort = name and (rest .. ", " .. last):lower() or "~",
+        subjects = olSubjects(doc.subject),
+        languages = languages,
+        epub = string.format(Logic.EPUB_URL, id, id),
+        cover = string.format(Logic.COVER_URL, id, id),
+        source = "openlibrary",
+    }
+end
+
+--- A decoded Open Library search page → { books, count, next_page }.
+function Logic.parseOpenLibrary(data)
+    if type(data) ~= "table" or type(data.docs) ~= "table" then return nil, "bad response" end
+    local books, seen = {}, {}
+    for _, doc in ipairs(data.docs) do
+        local book = Logic.olToBook(doc)
+        if book and not seen[book.id] then seen[book.id] = true books[#books + 1] = book end
+    end
+    local count = tonumber(data.numFound) or #books
+    local start = tonumber(data.start) or 0
+    local next_page
+    if start + #data.docs < count and #data.docs > 0 then
+        next_page = math.floor(start / Logic.API_PAGE_SIZE) + 2
+    end
+    return { books = books, count = count, next_page = next_page, source = "openlibrary" }
+end
+
+--- A decoded catalogue page (Gutendex, or Open Library's search) → { books, count, next_page, source }.
+--- next_page is nil on the last page.
 function Logic.parsePage(data)
+    if type(data) == "table" and type(data.docs) == "table" then return Logic.parseOpenLibrary(data) end
     if type(data) ~= "table" or type(data.results) ~= "table" then return nil, "bad response" end
     local books = {}
     for _, raw in ipairs(data.results) do
@@ -189,7 +303,7 @@ function Logic.parsePage(data)
         local page = data.next:match("[?&]page=(%d+)")
         next_page = page and tonumber(page) or nil
     end
-    return { books = books, count = data.count or #books, next_page = next_page }
+    return { books = books, count = data.count or #books, next_page = next_page, source = "gutendex" }
 end
 
 -- Latin letters with accents sort next to their plain letter, not after "z".
@@ -239,7 +353,7 @@ function Logic.sortBooks(books, mode)
     elseif mode == "newest" then
         less = function(a, b) return a.id > b.id end
     else
-        less = function(a, b) return a.downloads > b.downloads end
+        less = function(a, b) return (a.downloads or 0) > (b.downloads or 0) end
     end
     return stableSort(books, less)
 end
@@ -266,10 +380,11 @@ function Logic.merge(existing, incoming)
     return out
 end
 
---- Page math for a list shown per_page at a time. `more` means the server has further pages.
+--- Page math for a list shown per_page at a time. `more` means the server has further pages: then only full screens
+--- count, so no half-empty screen shows while the rest is still to come.
 function Logic.paginate(total, per_page, page, more)
     per_page = math.max(1, per_page)
-    local count = math.max(1, math.ceil(total / per_page))
+    local count = math.max(1, more and math.floor(total / per_page) or math.ceil(total / per_page))
     page = math.min(math.max(1, page), count)
     local first = (page - 1) * per_page + 1
     return {

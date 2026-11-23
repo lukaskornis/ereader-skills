@@ -83,9 +83,12 @@ function Detail:paintStats(bb, x, base, w)
     local k = self.kit
     local book = self.book
     local G, s = k:px(Kit.G), k:px(14)
-    k:icon(bb, "download", x, base - s + k:px(2), s)
-    local cx = x + s + k:px(4)
-    cx = cx + k:text(bb, Logic.countText(book.downloads), "small", cx, base) + G
+    local cx = x
+    if book.downloads then -- Open Library records carry no download count
+        k:icon(bb, "download", x, base - s + k:px(2), s)
+        cx = cx + s + k:px(4)
+        cx = cx + k:text(bb, Logic.countText(book.downloads), "small", cx, base) + G
+    end
     if #book.languages > 0 then
         local langs = table.concat(book.languages, " ", 1, math.min(3, #book.languages)):upper()
         cx = cx + k:text(bb, langs, "small", cx, base) + G

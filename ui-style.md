@@ -39,6 +39,9 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Row actions (rename, delete…) appear inline in that row as small icon buttons (pencil, trash) on a long press or tap; only that row redraws, never a popup that pushes or repaints the rows below. Confirm destructive ones in the same row.
 - Long press: tooltip or more options (remove, share…). Use taps, long presses, swipes, pinches, two-finger swipes and rotations where they fit.
 - Never frozen, never silent: every input is acknowledged. Long jobs run off the UI thread and show their state (changing icon, bar or toast). Network failures fall back to a simple substitute, get logged and shown, and never freeze or crash.
+- Network content has at least two sources; fall back automatically and say which one is in use.
+- Lists fill the screen with as many entries as fit (no awkward blank space) and preload the next page so paging is instant.
+- The frontlight edge swipes (up or down along the left or right edge) work on every screen, except where strokes or swipes are the screen's main input (games, keyboard); paper Pages get it from the kit (`edge_swipes = false` opts out).
 - LED (RGB): red for errors, orange for autonomous dev traffic, faint green while charging, a periodic green blink when full, cyan for downloads, blue for sync.
 - Own shared keyboard, never KOReader's: letters (QWERTY, digits and common symbols on a long press, shown small in each key's corner) or full; big simple keys for imprecise touch, drawn as a flat grid. Long text gets the multi-line field (wraps, grows, scrolls; newline key); extra choices for the text (model, effort) sit in a foldout behind the bar's adjustments icon.
 - Swipe typing on the paper keyboard: the trail shows live in A2, the best word types itself with its space, the other candidates sit in a thin strip of flat cells on the keys (only while that word is open); backspace right after takes the whole word.

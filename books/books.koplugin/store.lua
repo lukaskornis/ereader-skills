@@ -28,6 +28,14 @@ local COVER_DIR = ROOT .. "/covers"
 function Store.init()
     util.makePath(API_DIR)
     util.makePath(COVER_DIR)
+    -- Once: the failure markers from before the mirror fallback (gutenberg.org answered 503 for days, 2026-11) would
+    -- keep those covers blank for an hour each; drop them so they are tried again, through the mirror.
+    if not Store.get("fail_markers_cleared") then
+        for name in lfs.dir(COVER_DIR) do
+            if name:match("%.fail$") then os.remove(COVER_DIR .. "/" .. name) end
+        end
+        Store.set("fail_markers_cleared", true)
+    end
 end
 
 -- Settings: plain keys under "books_", flushed when something meaningful changed.

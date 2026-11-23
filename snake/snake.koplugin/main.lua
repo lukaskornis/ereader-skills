@@ -45,6 +45,7 @@ end
 local DIRS = { north = Logic.UP, east = Logic.RIGHT, south = Logic.DOWN, west = Logic.LEFT }
 
 local SnakePage = Page:extend{
+    edge_swipes = false, -- strokes or swipes are this page's input
     is_snake = true,
     icon = "snake",
     menu = "dots-vertical",

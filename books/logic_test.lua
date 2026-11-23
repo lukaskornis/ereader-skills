@@ -150,7 +150,13 @@ for total = 0, 40 do
         check(Logic.paginate(total, per, 999).page == count, "page clamps high")
         check(Logic.paginate(total, per, -3).page == 1, "page clamps low")
         check(Logic.paginate(total, per, count, true).needs_more, "last page asks for more when the server has more")
-        check(not Logic.paginate(total, per, 1, true).needs_more or count == 1, "first page of many does not")
+        local more = Logic.paginate(total, per, 1, true)
+        check(not more.needs_more or more.count == 1, "first page of many does not")
+        -- With more to come, every screen shown is full: no half-empty screen before the next fetch.
+        for p = 1, more.count do
+            local g = Logic.paginate(total, per, p, true)
+            check(total < per or g.last - g.first + 1 == per, "full screens while more is to come")
+        end
     end
 end
 
@@ -242,5 +248,28 @@ local recent = Logic.pushRecent({ "emma", "dune" }, "  EMMA ")
 check(#recent == 2 and recent[1] == "EMMA" and recent[2] == "dune", "recent searches move to the front")
 check(Logic.queryLabel({ topic = "science fiction" }) == "Science fiction" and Logic.queryLabel({ sort = "newest" }) == "Recently added",
     "query labels")
+
+-- Second catalogue (Open Library, a real response) and the Gutenberg mirror.
+local f = assert(io.open(dir .. "fixtures/openlibrary_page1.json", "rb"))
+local ol = assert(Logic.parsePage(decode(f:read("*a"))))
+f:close()
+check(ol.source == "openlibrary" and ol.count == 19 and ol.next_page == 2 and #ol.books == 6, "open library page")
+local pp = ol.books[1]
+check(pp.id == 1342 and pp.title == "Pride and Prejudice" and pp.author == "Jane Austen" and pp.author_sort == "austen, jane"
+    and pp.epub == "https://www.gutenberg.org/cache/epub/1342/pg1342-images-3.epub" and pp.downloads == nil,
+    "open library record keeps the lowest Gutenberg id")
+check(Logic.sortBooks(ol.books, "popular")[1] == pp, "popular sort keeps the server order without counts")
+check(Logic.buildOpenLibraryUrl({ topic = "poetry", lang = "fr", sort = "popular", page = 3 })
+    == "https://openlibrary.org/search.json?q=subject%3A%22poetry%22%20AND%20id_project_gutenberg%3A%2A%20AND%20language%3Afre"
+    .. "&sort=readinglog&fields=title%2Cauthor_name%2Cid_project_gutenberg%2Csubject%2Clanguage%2Cfirst_publish_year&limit=32&page=3",
+    "open library golden url")
+check(Logic.mirrorUrl("https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg")
+    == "https://gutenberg.pglaf.org/cache/epub/1342/pg1342.cover.medium.jpg", "mirror cover")
+check(Logic.mirrorUrl("https://www.gutenberg.org/ebooks/1342.epub3.images")
+    == "https://gutenberg.pglaf.org/cache/epub/1342/pg1342-images-3.epub", "mirror epub3")
+check(Logic.mirrorUrl("http://www.gutenberg.org/ebooks/84.epub.noimages")
+    == "https://gutenberg.pglaf.org/cache/epub/84/pg84.epub", "mirror epub without images")
+check(Logic.mirrorUrl("https://www.gutenberg.org/ebooks/84.kf8.images") == nil and Logic.mirrorUrl("https://gutendex.com/books") == nil
+    and Logic.mirrorUrl("https://gutenberg.pglaf.org/cache/epub/1/pg1.epub") == nil, "no mirror for other files")
 
 if fails == 0 then print("books logic: all checks passed") else print(fails .. " failures") os.exit(1) end

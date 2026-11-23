@@ -202,7 +202,8 @@ function Browser:paintStrip(bb, y, room)
     local k = self.kit
     local G = k:px(Kit.G)
     if room < k:px(STRIP_MIN_U) then return end
-    local cached = Store.readPage(Logic.buildUrl({ sort = "popular", lang = self.lang }))
+    local popular = { sort = "popular", lang = self.lang }
+    local cached = Store.readPage(Logic.buildUrl(popular)) or Store.readPage(Logic.buildOpenLibraryUrl(popular))
     if not cached then return end
     local books = {}
     for _, book in ipairs(Logic.sortBooks(Logic.filterLanguage(cached.page.books, self.lang), "popular")) do
@@ -248,11 +249,21 @@ end
 function Browser:paintEmpty(bb, body)
     local k = self.kit
     local kind = self.status and self.status.kind
-    local message = kind == "loading" and "Loading…" or kind == "error" and "Couldn't load. Tap to try again."
-        or "No books found."
+    local message = "No books found."
+    if self.loading then
+        message = self:loadingText() or "Loading…"
+    elseif kind == "error" then
+        message = "Couldn't load. Tap to try again."
+    elseif kind == "stopped" then
+        message = "Stopped. Tap to try again."
+    end
     local G = k:px(Kit.G)
     k:wrap(bb, message, "subtitle", G, body.y + math.floor(body.h / 2), body.w - 2 * G, 2, "middle")
-    if kind == "error" then self:target(body, function() self:retry() end) end
+    if self.loading then
+        self:target(body, function() self:stopLoading() end)
+    elseif kind == "error" or kind == "stopped" then
+        self:target(body, function() self:retry() end)
+    end
 end
 
 function Browser:paintGrid(bb, body)
@@ -276,8 +287,9 @@ end
 function Browser:paintList(bb, body)
     local k = self.kit
     local G = k:px(Kit.G)
-    local row_h = self:listRowH()
-    local cover_h = row_h - G
+    local cover_h = self:listRowH() - G
+    -- Rows share the body's height evenly, so the list ends at the footer with no blank band.
+    local row_h = math.floor(body.h / self.per_page)
     local cover_w = math.floor(cover_h / 1.5)
     local tx = 2 * G + cover_w
     local tw = self.dimen.w - tx - G
@@ -286,25 +298,35 @@ function Browser:paintList(bb, body)
     for i = self.paging.first, self.paging.last do
         local book = self.shown[i]
         local y = body.y + (i - self.paging.first) * row_h
-        self:paintCover(bb, book, G, y + math.floor(G / 2), cover_w, cover_h)
-        local base = y + math.floor(G / 2) + k:px(Kit.SIZES.subtitle)
+        local pad = math.floor((row_h - cover_h) / 2)
+        self:paintCover(bb, book, G, y + pad, cover_w, cover_h)
+        local base = y + pad + k:px(Kit.SIZES.subtitle)
         local n = k:wrap(bb, Logic.shortTitle(book.title), "subtitle", tx, base, tw, 2)
         local meta = base + (n - 1) * slh + k:lineHeight("small")
-        local count = Logic.countText(book.downloads)
-        local cw = k:textWidth(count, "small")
-        k:text(bb, count, "small", self.dimen.w - G - cw, meta)
-        k:icon(bb, "download", self.dimen.w - G - cw - k:px(4) - s, meta - s + k:px(2), s)
-        self:paintAuthor(bb, book, tx, meta, tw - cw - s - 2 * G)
+        local right = 0
+        if book.downloads then
+            local count = Logic.countText(book.downloads)
+            local cw = k:textWidth(count, "small")
+            k:text(bb, count, "small", self.dimen.w - G - cw, meta)
+            k:icon(bb, "download", self.dimen.w - G - cw - k:px(4) - s, meta - s + k:px(2), s)
+            right = cw + s + 2 * G
+        end
+        self:paintAuthor(bb, book, tx, meta, tw - right)
         bb:paintRect(G, y + row_h - k.line, self.dimen.w - 2 * G, k.line, Kit.BLACK)
         self:target({ x = 0, y = y, w = self.dimen.w, h = row_h }, function() self:openDetail(book) end)
     end
 end
 
+-- The footer's left slot: what the network is doing, else where the list came from, then cover progress.
 function Browser:statusText()
+    if self.loading then return self:loadingText() end
     local kind = self.status and self.status.kind
-    if kind == "loading" then return "Loading…" end
-    if kind == "offline" then return "Offline · saved copy" end
     if kind == "error" then return "Couldn't load · tap to retry" end
+    if kind == "stopped" then return "Stopped · tap to retry" end
+    if kind == "offline" then return "Offline · saved copy" end
+    local covers = self.cover_progress
+    if covers and covers.total > 1 then return "Covers " .. covers.done .. "/" .. covers.total end
+    if kind == "source" then return "via " .. (Logic.SOURCE_NAMES[self.status.source] or self.status.source) end
     return nil
 end
 
@@ -321,10 +343,16 @@ function Browser:paintFooter(bb, y)
     if prev then self:target(prev, function() self:turn(-1) end) end
     if nxt then self:target(nxt, function() self:turn(1) end) end
     local side = lx - 3 * G
-    local status = self:statusText()
+    local status = #self.shown > 0 and self:statusText() or nil
     if status then
         local sw = k:text(bb, k:fit(status, "small", side), "small", G, base)
-        if self.status.kind == "error" then self:target({ x = 0, y = y, w = sw + 2 * G, h = h }, function() self:retry() end) end
+        local r = { x = 0, y = y, w = sw + 2 * G, h = h }
+        local kind = self.status and self.status.kind
+        if self.loading then
+            self:target(r, function() self:stopLoading() end)
+        elseif kind == "error" or kind == "stopped" then
+            self:target(r, function() self:retry() end)
+        end
     end
     if self.total and #self.shown > 0 then
         k:text(bb, k:fit(self.total .. " books", "small", side), "small", W - G, base, "end")
@@ -362,7 +390,10 @@ function Browser:turn(direction)
     local target = self.page + direction
     if target < 1 then return end
     if target > self.paging.count then
-        if self.next_page and not (self.status and self.status.kind == "loading") then
+        -- A preload already on its way turns the page when it lands.
+        if self.loading then
+            self.loading.advance = true
+        elseif self.next_page then
             self:load(self.next_page, true)
         end
         return
@@ -370,6 +401,7 @@ function Browser:turn(direction)
     self.page = target
     self:refresh()
     self:fetchCovers()
+    self:preload()
 end
 
 function Browser:toggleView()
@@ -399,6 +431,7 @@ function Browser:applyFilter(sort, lang)
     if refetch then
         self.server_sort = Logic.serverSortKey(sort)
         self:cancelJobs()
+        self.source = nil
         self.books, self.shown, self.next_page = {}, {}, nil
         self:load(1)
         return

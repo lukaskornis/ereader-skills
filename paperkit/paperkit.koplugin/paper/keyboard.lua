@@ -17,6 +17,7 @@ local Pen = require("paper.pen")
 local Swipe = require("paper.swipe")
 
 local Keyboard = Page:extend{
+    edge_swipes = false, -- strokes or swipes are this page's input
     title = "Search",
     hint = "",
     text = "",

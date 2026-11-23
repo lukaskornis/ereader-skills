@@ -56,6 +56,7 @@ local function clock(seconds)
 end
 
 local SudokuPage = Page:extend{
+    edge_swipes = false, -- strokes or swipes are this page's input
     is_sudoku = true,
     icon = "sudoku",
     menu = "dots-vertical",

@@ -84,6 +84,7 @@ local function catalog()
 end
 
 local CrosswordPage = Page:extend{
+    edge_swipes = false, -- strokes or swipes are this page's input
     is_crossword = true,
     icon = "crossword",
     menu = "dots-vertical",
