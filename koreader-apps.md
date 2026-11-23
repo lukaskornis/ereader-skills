@@ -33,7 +33,7 @@ Learned from three apps built in one day: Claude chat, Word search, Paint. Read 
 - One shell line per check: push or `ink reload`, `ink eval` setup, input, one `ink shot` at the end. No `sleep`: reload, time and eval return once settled. Paint kept adding `sleep 1.5` after he complained.
 - Push one file: `ink sh "cat > <koreader>/plugins/<app>.koplugin/main.lua" < file`, then `ink reload <app>` (about 140 ms).
 - Lua syntax check: `luajit -bl file.lua >/dev/null`, or after a reload `ink log 40 | grep -iE "error|traceback"`.
-- `ink eval` code must not start with an assignment (`_G.X = {}` gives "'<eof>' expected"): start with `local`, `return`, or wrap it in `do … end`. Multi-line code: `ink eval - <<'EOF'`.
+- `ink eval CODE` takes a bare expression or any statements, multi-line too; `ink eval -` reads a script from stdin and runs it as is.
 - `ink eval` output can carry an extra line: quote it, and pick fields with `head -1`, before passing it to `ink tap`.
 - Test a handler by calling it directly (`ui.claudechat:onSteer("example")`). If the call works but the tap doesn't, something sits on top. List `UIManager._window_stack` before chasing the bug: a leftover Paint widget ate the chat's taps, and another session's book kept closing Paint.
 - To debug a hook, wrap it so it appends to a `_G` log, then `ink eval 'table.concat(_G.LOG," ")'`; restore the original afterwards.
