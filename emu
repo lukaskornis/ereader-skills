@@ -131,6 +131,12 @@ require('ui/uimanager'):sendEvent(Event:new('Gesture', {ges = 'tap', pos = Geom:
 }
 
 # Replays inputs recorded on the reader (ink inputs --out FILE) in virtual time: holds repeat, nothing waits.
+cmd_open() {
+    [ $# -eq 1 ] || die "open needs a plugin NAME, like glow"
+    cmd_eval "local app = require('apps/filemanager/filemanager').instance or require('apps/reader/readerui').instance
+local p = app and app['$1']; if not (p and p.open) then return 'error: no plugin $1 with open()' end; p.open(); return 'opened'"
+}
+
 cmd_replay() {
     [ $# -eq 1 ] && [ -f "$1" ] || die "replay needs a FILE from ink inputs --out"
     cmd_eval "local R = dofile('$HERE/replay.lua'); local advance, restore = R.clock()
@@ -148,8 +154,9 @@ case "$cmd" in
     reload) cmd_reload "$@" ;;
     tap) cmd_tap "$@" ;;
     replay) cmd_replay "$@" ;;
+    open) cmd_open "$@" ;;
     log) tail -n "${1:-40}" "$LOG" ;;
     show) eval_lua 'EMU.show(); return "shown"' ;;
     hide) eval_lua 'EMU.hide(); return "hidden"' ;;
-    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|log [N]|show|hide" ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|log [N]|show|hide" ;;
 esac

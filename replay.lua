@@ -63,4 +63,57 @@ function Replay.play(events, advance)
     return #events
 end
 
+-- Real time: each input fires at its recorded offset through the event loop; done() runs a second after the last.
+function Replay.schedule(events, done)
+    local t0 = events[1] and events[1].ms or 0
+    for _, e in ipairs(events) do
+        UIManager:scheduleIn(((e.ms or t0) - t0) / 1000, function() Replay.play({ e }) end)
+    end
+    local last = events[#events]
+    UIManager:scheduleIn(((last and last.ms or t0) - t0) / 1000 + 1, done)
+end
+
+-- Counts screen refreshes while inputs play: frames (inputRefresh calls of the top widget), A2 and UI refreshes,
+-- refreshes over a still-live one (A2 < 120 ms, UI < 450 ms) and blocking waits. stop() unhooks and returns the line.
+function Replay.count()
+    local time = require("ui/time")
+    local S = require("device").screen
+    local real = { a2 = S.refreshA2, ui = S.refreshUI, wait = S.refreshWaitForLast }
+    local top = UIManager._window_stack[#UIManager._window_stack].widget
+    local own_refresh = rawget(top, "inputRefresh")
+    local n = { frames = 0, a2 = 0, ui = 0, overA2 = 0, overUI = 0, waits = 0, waitms = 0 }
+    local live = {}
+    local function note(kind, x, y, w, h)
+        local now = time.to_ms(time.now())
+        for i = #live, 1, -1 do
+            local r = live[i]
+            local age = now - r.t
+            if age >= 450 then
+                table.remove(live, i)
+            elseif x < r.x + r.w and r.x < x + w and y < r.y + r.h and r.y < y + h then
+                if r.kind == "ui" then n.overUI = n.overUI + 1 elseif age < 120 then n.overA2 = n.overA2 + 1 end
+            end
+        end
+        table.insert(live, { kind = kind, t = now, x = x, y = y, w = w, h = h })
+        n[kind] = n[kind] + 1
+    end
+    S.refreshA2 = function(s, x, y, w, h) note("a2", x, y, w, h); return real.a2(s, x, y, w, h) end
+    S.refreshUI = function(s, x, y, w, h) note("ui", x, y, w, h); return real.ui(s, x, y, w, h) end
+    S.refreshWaitForLast = function(s)
+        local t = time.now()
+        real.wait(s)
+        n.waits, n.waitms = n.waits + 1, n.waitms + time.to_ms(time.now() - t)
+    end
+    if top.inputRefresh then
+        local f = top.inputRefresh
+        top.inputRefresh = function(...) n.frames = n.frames + 1; return f(...) end
+    end
+    return function()
+        S.refreshA2, S.refreshUI, S.refreshWaitForLast = real.a2, real.ui, real.wait
+        top.inputRefresh = own_refresh
+        return string.format("frames %d, a2 %d, ui %d, over live a2 %d, over live ui %d, waits %d avg %.0f ms",
+            n.frames, n.a2, n.ui, n.overA2, n.overUI, n.waits, n.waitms / math.max(1, n.waits))
+    end
+end
+
 return Replay

@@ -35,4 +35,5 @@ Test plugins on the Mac first; the Kobo is only for the final manual check. `emu
 
 ## Lukas's inputs
 - `patch-input-log.lua` (on the reader as `patches/2-input-log.lua`) appends every gesture and key he makes to `inputs.jsonl` in KOReader's folder, with the window it hit; 2 MB, then rotated to `.1`. ink's own taps are skipped (ink touches `/tmp/ink-driving`, anything within 2 s is its own).
-- `ink -d kobo inputs [N] [--out FILE]` pulls the last N. `emu replay FILE` plays them into the emulator in virtual time; `replay.lua` gives tests `load`, `play` and `clock` (virtual scheduleIn and time.now).
+- `ink -d kobo inputs [N] [--out FILE]` pulls the last N. `emu replay FILE` plays them into the emulator in virtual time; `replay.lua` gives tests `load`, `play` and `clock` (virtual scheduleIn and time.now). On the device, `ink -d kobo replay FILE --count` plays them in real time and prints frames, A2/UI refreshes, refreshes over a still-live one and blocking waits; its Screen hooks come off when it ends.
+- `emu open NAME` / `ink open NAME` open a plugin's main window (its `open()`), e.g. `glow`.

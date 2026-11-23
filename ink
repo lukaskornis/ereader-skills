@@ -17,6 +17,8 @@ Usage: ink [-d DEVICE] <command> [args]
   info                         model, screen, battery, memory, governor
   sh CMD...                    run a shell command on the device; under an agent, output over 150 lines is cut (INK_ALL=1 lifts it)
   eval CODE | -                run Lua inside the running KOReader, print the result (needs the ink-eval patch)
+  open NAME                    open a plugin's main window (its open()), from the file manager or a book
+  replay FILE [--count]        play inputs from `inputs --out` in real time; --count prints frames, A2/UI refreshes, overlaps, waits
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
   probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack (one line of state)
   render [OUT.png] [--max N]   paint the top window off screen and pull it (400 px); the screen is untouched
@@ -413,10 +415,14 @@ def settle_sh(settle):
 def cmd_eval(dev, args):
     if not args:
         die("eval needs Lua code, or - to read it from stdin")
-    code = sys.stdin.read() if args == ["-"] else " ".join(args)
-    # A bare expression prints its value, like a REPL.
-    if not code.lstrip().startswith(("return", "local", "for", "if", "do", "while")) and "\n" not in code.strip():
-        code = "return " + code
+    if args == ["-"]:
+        code = sys.stdin.read()
+    else:
+        # A bare expression prints its value, like a REPL; anything else runs as statements.
+        src = " ".join(args)
+        eq = "=" * next(i for i in range(9) if f"]{'=' * i}]" not in src)
+        code = (f"local src = [{eq}[{src}]{eq}]\nlocal f, e = loadstring('return ' .. src)\n"
+                "if not f then f, e = loadstring(src) end\nif not f then return 'error: ' .. e end\nreturn f()")
     out = eval_lua(dev, code)
     print(out)
     if out.startswith("error"):
@@ -437,6 +443,62 @@ def cmd_reload(dev, args):
     with open(os.path.join(HERE, "reload.lua")) as f:
         code = f"local NAME = {json.dumps(name)}\n" + f.read()
     out = eval_lua(dev, code, settle=0.6)
+    print(out)
+    if out.startswith("error"):
+        sys.exit(1)
+
+
+def cmd_open(dev, args):
+    if len(args) != 1:
+        die("open needs a plugin NAME, like glow")
+    code = (f"local app = require('apps/filemanager/filemanager').instance or require('apps/reader/readerui').instance\n"
+            f"local p = app and app[{json.dumps(args[0])}]\n"
+            f"if not (p and p.open) then return 'error: no plugin {args[0]} with open()' end\np.open()\nreturn 'opened'")
+    out = eval_lua(dev, code, settle=0.6)
+    print(out)
+    if out.startswith("error"):
+        sys.exit(1)
+
+
+REPLAY_OUT = "/tmp/ink-replay.out"
+
+
+def cmd_replay(dev, args):
+    count = "--count" in args
+    args = [a for a in args if a != "--count"]
+    if len(args) != 1 or not os.path.isfile(args[0]):
+        die("replay needs a FILE from ink inputs --out")
+    with open(args[0], "rb") as f:
+        data = f.read()
+    with open(os.path.join(HERE, "replay.lua"), "rb") as f:
+        dev.run("cat > /tmp/ink-replay.lua", stdin=f.read(), binary=True)
+    dev.run("cat > /tmp/ink-replay.jsonl", stdin=data, binary=True)
+    events = [json.loads(l) for l in data.decode().splitlines() if l.strip()]
+    if not events:
+        die("no inputs in " + args[0])
+    seconds = (events[-1].get("ms", 0) - events[0].get("ms", 0)) / 1000 + 1
+    # The hooks come off in done() whatever happens, so a failed input can't leave Screen patched.
+    code = f"""local R = dofile('/tmp/ink-replay.lua')
+os.remove('{REPLAY_OUT}')
+local stop = {'R.count()' if count else 'nil'}
+local events = R.load('/tmp/ink-replay.jsonl')
+local play = R.play
+R.play = function(e) local ok, err = pcall(play, e); if not ok then R.err = R.err or err end end
+R.schedule(events, function()
+    local line = stop and stop() or (#events .. ' inputs replayed')
+    if R.err then line = 'error: ' .. tostring(R.err) .. '; ' .. line end
+    local f = io.open('{REPLAY_OUT}.tmp', 'w'); f:write(line); f:close()
+    os.rename('{REPLAY_OUT}.tmp', '{REPLAY_OUT}')
+end)
+return 'scheduled'"""
+    out = eval_lua(dev, code)
+    if out != "scheduled":
+        die(out)
+    # Polls the result file every 0.1 s; KOReader writes it atomically one second after the last input.
+    limit = int((seconds + 10) * 10)
+    out = dev.run(f"i=0; while [ ! -e {REPLAY_OUT} ] && [ $i -lt {limit} ]; do usleep 100000; i=$((i+1)); done; "
+                  f"cat {REPLAY_OUT} 2>/dev/null || echo 'error: no result'", check=False).stdout
+    out = (out if isinstance(out, str) else out.decode()).strip()
     print(out)
     if out.startswith("error"):
         sys.exit(1)
@@ -765,7 +827,7 @@ def main():
         "tap": lambda d, a: cmd_gesture(d, "tap", a),
         "hold": lambda d, a: cmd_gesture(d, "hold", a),
         "swipe": lambda d, a: cmd_gesture(d, "swipe", a),
-        "inputs": cmd_inputs, "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "probe": cmd_probe, "render": cmd_render, "type": cmd_type,
+        "inputs": cmd_inputs, "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "probe": cmd_probe, "open": cmd_open, "replay": cmd_replay, "render": cmd_render, "type": cmd_type,
         "install": cmd_install,
     }
     if command not in handlers:
