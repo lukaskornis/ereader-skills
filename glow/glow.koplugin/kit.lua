@@ -357,15 +357,17 @@ function Kit.Input:inputRefresh(h)
     for r = 0, rows - 1 do ffi.copy(shadow + r * wpr * 8, base + r * stride, wpr * 8) end
     self:paintTo(bb, 0, 0)
     local moving = self:inputBusy()
+    -- Everything this frame refreshes; the next frame waits before refreshing over any of it.
+    local frame
     diffBoxes(shadow, base, stride, wpr, rows, self.input_cols, function(x, y, w, h, grey)
         y = y + top
         -- A refresh over pixels still mid-update can leave them blank (slow drags hit the same spot each
         -- frame), so an overlapping one waits for the last to finish; pan events coalesce meanwhile.
-        local box, last = { x = x, y = y, w = w, h = h }, self.input_last
+        local last = self.input_last
         if last and x < last.x + last.w and last.x < x + w and y < last.y + last.h and last.y < y + h then
             Screen:refreshWaitForLast()
         end
-        self.input_last = box
+        frame = union(frame, { x = x, y = y, w = w, h = h })
         if not grey then
             Screen:refreshA2(x, y, w, h)
         elseif moving then
@@ -379,6 +381,7 @@ function Kit.Input:inputRefresh(h)
             Screen:refreshUI(x, y, w, h)
         end
     end)
+    self.input_last = frame or self.input_last
 end
 
 function Kit.Input:inputGrey()
