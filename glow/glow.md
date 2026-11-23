@@ -21,14 +21,14 @@ Install: copy `glow.koplugin` to `plugins/`, and add `glow = true` to EAGER in `
 
 ## Panel (2026-11-23)
 - Opened from the Shelf's Apps tile (bulb) or Settings > Device > Glow > Open Glow. Design: `mock-panel.svg` (round 2), built with the paper kit.
-- Main page: room meter (where the reading sits between the scene anchors), scene tiles (tap: this room is it, teaches the anchor and fades to its light; hold: store the current light in that scene), brightness and colour steppers (tap the bar to jump, − + to step 1 and 5), Follow the room and Redder when dim switches, Colours.
-- Colours page: a tab per stop (the light previews that stop at the current brightness, at least 20), R G W bars step 5, Reset to the default ramp. Leaving restores the light.
+- Main page: room meter (where the reading sits between the scene anchors), scene tiles (tap: this room is it, teaches the anchor and fades to its light; hold: store the current light in that scene), brightness (KOReader's 0..100) and colour steppers: tap the bar to jump; − + step 1, and from the third quick press in a row 5, Follow the room and Redder when dim switches, Colours.
+- Colours page: a tab per stop (the light previews that stop at the current brightness, at least 20), segmented stop picker; R G W in the strings' native 0..255, same stepping, Reset to the default ramp. Leaving restores the light.
 - Panel changes go through powerd like KOReader's light dialog, so they are learned the same way.
 
 ## Files
 - `logic.lua`: pure logic, no KOReader requires. `luajit glow/logic_test.lua` checks it against
   `tape.golden` (`GLOW_TAPE=write` rewrites the tape after an intended change).
-- `kit.lua`: the paper kit, house-style components painted on a 351-unit grid (top bar, raised button, ticked bar, I/O toggle, stop patterns, text on baselines). Shared library candidate for other apps.
+- `kit.lua`: the paper kit, house-style components; units sized by DPI (351 units = the Kindle's 600 px at 167 dpi), so parts keep their physical size and bigger screens get more room (top bar, raised button, ticked bar, I/O toggle, stop patterns, text on baselines). Shared library candidate for other apps.
 - `panel.lua`: the panel's two pages and their tap targets.
 - `main.lua`: hooks, sensor, fade, menu. Hooks wrap originals kept in `_G.GLOW_ORIGINALS`, so `ink reload glow` works.
 

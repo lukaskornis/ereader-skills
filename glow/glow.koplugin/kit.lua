@@ -1,5 +1,6 @@
 -- Paper kit: the house-style components, painted straight into a blitbuffer on a fixed grid.
--- Sizes are in units of a 351-unit-wide screen (the mock's scale); px() turns them into pixels.
+-- Sizes are in units sized by physical density: 351 units span the Kindle's 600 px at 167 dpi, so a part
+-- is the same size in millimetres on every reader and a bigger screen fits more units (W x H).
 -- Every component paints into a rect and returns it, so a screen keeps the rects as its tap targets.
 -- Meant to move to a shared place once a second app uses it.
 local Blitbuffer = require("ffi/blitbuffer")
@@ -20,6 +21,7 @@ Kit.__index = Kit
 -- Grid: margin and gap are one unit of spacing (G); categories are split by 2G.
 Kit.G = 12
 Kit.BUTTON = 40
+Kit.STEP = 24
 Kit.BAR_H = 24
 Kit.SHADOW = 4
 Kit.TOPBAR = 46
@@ -29,7 +31,8 @@ Kit.SIZES = { title = 22, subtitle = 16, normal = 14, small = 11 }
 function Kit.new(icon_dir)
     local self = setmetatable({}, Kit)
     self.w, self.h = Screen:getWidth(), Screen:getHeight()
-    self.u = self.w / 351
+    self.u = math.min(Screen:getDPI() / 97.7, self.w / 300)
+    self.W, self.H = self.w / self.u, self.h / self.u
     self.font_scale = Screen:scaleBySize(1000) / 1000
     self.line = math.max(2, math.floor(self.u * 1.5 + 0.5))
     self.icon_dir = icon_dir
@@ -127,8 +130,8 @@ function Kit:toggle(bb, x, y, on)
         bb:paintRect(x + p + math.floor(k / 2), y + p + self.line, self.line, k - 2 * self.line, WHITE)
     else
         bb:paintRect(x + p, y + p, k, k, BLACK)
-        local cx, cy, r = x + w - p - k, y + p, k
-        bb:paintBorder(cx + self.line, cy + self.line, r - 2 * self.line, r - 2 * self.line, self.line, BLACK)
+        local r = math.floor(k / 2)
+        bb:paintCircle(x + w - p - r, y + p + r, r - self.line, BLACK, self.line)
     end
     return { x = x, y = y, w = w, h = h }
 end
@@ -162,6 +165,38 @@ function Kit:topBar(bb, title)
     self:text(bb, clock, "normal", x - self:px(8), base, "end")
     bb:paintRect(0, h - self.line, self.w, self.line, BLACK)
     return { x = 0, y = 0, w = G + ic + self:px(8) + self:textWidth(title, "title"), h = h }
+end
+
+-- A small raised square with a minus or plus, the height of a bar.
+function Kit:stepButton(bb, x, y, sign)
+    local s = self:px(Kit.STEP)
+    local r = self:raised(bb, x, y, s, s)
+    local arm, half = self:px(12), math.floor(self.line / 2)
+    bb:paintRect(x + math.floor((s - arm) / 2), y + math.floor(s / 2) - half, arm, self.line, BLACK)
+    if sign > 0 then bb:paintRect(x + math.floor(s / 2) - half, y + math.floor((s - arm) / 2), self.line, arm, BLACK) end
+    return r
+end
+
+-- A row of segments sharing one frame, like tabs; the chosen one is inverted below its band.
+function Kit:segments(bb, x, y, w, h, band_h, items, chosen)
+    local rects = {}
+    self:box(bb, x, y, w, h)
+    for i, it in ipairs(items) do
+        local sx = x + math.floor(w * (i - 1) / #items)
+        local ex = x + math.floor(w * i / #items)
+        self:pattern(bb, sx, y, ex - sx, band_h, it.pattern)
+        self:text(bb, it.label, "normal", math.floor((sx + ex) / 2), y + h - math.floor((h - band_h) / 2) + self:px(5), "middle")
+        if i > 1 then bb:paintRect(sx, y, self.line, h, BLACK) end
+        rects[i] = { x = sx, y = y, w = ex - sx, h = h }
+    end
+    bb:paintRect(x, y + band_h, w, self.line, BLACK)
+    bb:paintBorder(x, y, w, h, self.line, BLACK)
+    local r = rects[chosen]
+    if r then
+        local right = chosen == #items and self.line or 0
+        bb:invertRect(r.x + self.line, y + band_h + self.line, r.w - self.line - right, h - band_h - 2 * self.line)
+    end
+    return rects
 end
 
 function Kit.hit(r, x, y)
