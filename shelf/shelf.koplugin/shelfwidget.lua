@@ -852,6 +852,7 @@ function ShelfWidget:buildApps()
     if ui.minesweeper then add("bomb", "Mines", function() ui.minesweeper:open() end) end
     if ui.sudoku then add("sudoku", "Sudoku", function() ui.sudoku:open() end) end
     if ui.crossword then add("crossword", "Crossword", function() ui.crossword:open() end) end
+    if ui.snake then add("snake", "Snake", function() ui.snake:open() end) end
     if ui.sleepquote then add("moon", "Sleep", function() ui.sleepquote:open() end) end
     if ui.glow then add("bulb", "Glow", function() ui.glow:open() end) end
     if ui.claudechat then add("claude", "Claude", function() ui.claudechat:open() end) end

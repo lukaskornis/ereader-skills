@@ -17,6 +17,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koreader-redraw.md` | How KOReader repaints and refreshes: setDirty, modes, promotion, e-ink settings, measured timings. Read before uimanager.lua |
 | `minesweeper/minesweeper.md` | The Minesweeper plugin: four sizes, three difficulties, no-guess boards, hints, undo, Mac logic test |
 | `sudoku/sudoku.md` | The Sudoku plugin: three difficulties, unique puzzles, pencil notes, undo, conflicts, Mac logic test |
+| `snake/snake.md` | The Snake plugin: swipe-to-steer, seven levels, walls or wrap, five speeds, per-cell A2 ticks, Mac logic test |
 | `crossword/crossword.md` | The Crossword plugin: original 5x5 and 7x7 puzzles, your own .ipuz files, clue bar, letter keys, check and reveal, undo, Mac logic test |
 | `typewriter/typewriter.md` | The typewriter: type on the Kobo with the Mac keyboard (`ink type`), plugin, relay, latency |
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |

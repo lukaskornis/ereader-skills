@@ -70,6 +70,11 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    Pen (menu switch Pen/Pad): the pad goes (board already fills the width); digits are read after a 0.45 s rest or when the next
    stroke starts in another cell; zigzag erases; hold a written cell for the other readings, a pick is learnt.
    Golden tape: `sudoku/pen_emu_test.lua`. Next: letters for Crossword (bigger grids without keys).
+13. DONE (not committed): Snake app (`snake/`): swipe steering read after 2 mm while the finger is down (pan threshold
+   lowered in play), bent strokes queue two turns, tap turns toward the tapped side of the head; per-tick A2 refresh of
+   the changed cells only; speed 1-5, Walls/Wrap, seven levels (one switch each in the menu); best per level and mode,
+   games and apples as icons; golden tapes `snake/logic_test.lua` and `snake/input_emu_test.lua`; Shelf tile after
+   Crossword; kit got snake and apple icons.
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes
