@@ -17,11 +17,12 @@ local Logic = {}
 
 -- Clue targets and techniques: a clue goes only while the puzzle stays unique and solvable with `tier`
 -- (1 singles, 2 adds locked candidates and naked pairs, 3 anything); `needs` asks that the tier below
--- can't solve it (re-rolled up to 30 times).
+-- can't solve it. Up to `attempts` fresh grids are carved; the first that meets both the clue target
+-- and `needs` wins, else the fewest-clue one that meets `needs`.
 Logic.DIFFS = {
-    { key = "easy", name = "Easy", clues = 38, tier = 1, needs = 1 },
-    { key = "medium", name = "Medium", clues = 28, tier = 2, needs = 2 },
-    { key = "hard", name = "Hard", clues = 24, tier = 3, needs = 3 },
+    { key = "easy", name = "Easy", clues = 38, tier = 1, needs = 1, attempts = 30 },
+    { key = "medium", name = "Medium", clues = 28, tier = 2, needs = 2, attempts = 100 },
+    { key = "hard", name = "Hard", clues = 24, tier = 3, needs = 3, attempts = 60 },
 }
 
 function Logic.diff(key)
@@ -77,71 +78,152 @@ Logic.bit = digitBit
 
 -- Solving ----------------------------------------------------------------------------------------------
 
--- Counts solutions of grid (81 numbers, 0 empty) up to limit; fills `out` with the first one found.
-function Logic.countSolutions(grid, limit, out)
-    local rows, cols, boxes, cells = {}, {}, {}, {}
-    for k = 1, 9 do rows[k], cols[k], boxes[k] = 0, 0, 0 end
-    for i = 1, 81 do
-        local d = grid[i]
-        cells[i] = d
-        if d ~= 0 then
-            local b = digitBit(d)
-            if band(rows[ROW[i]], b) ~= 0 or band(cols[COL[i]], b) ~= 0 or band(boxes[BOX[i]], b) ~= 0 then return 0 end
-            rows[ROW[i]] = bor(rows[ROW[i]], b)
-            cols[COL[i]] = bor(cols[COL[i]], b)
-            boxes[BOX[i]] = bor(boxes[BOX[i]], b)
-        end
-    end
-    local count = 0
-    local function search()
-        -- The empty cell with the fewest candidates first keeps the tree small.
-        local best, best_free, best_n = nil, 0, 10
+-- The solver keeps a stack of candidate masks (one 81-cell frame per depth) at module level, so the hot
+-- loop makes no tables or closures. Each node propagates naked and hidden singles before branching on
+-- the cell with the fewest candidates.
+local S_MASK, S_DONE = {}, {}
+local s_count, s_limit, s_out = 0, 0, nil
+local used_row, used_col, used_box = {}, {}, {}
+
+local function propagate(base)
+    while true do
+        local changed = false
         for i = 1, 81 do
-            if cells[i] == 0 then
-                local free = band(ALL, bnot(bor(rows[ROW[i]], cols[COL[i]], boxes[BOX[i]])))
-                local n = POP[free]
-                if n < best_n then
-                    best, best_free, best_n = i, free, n
-                    if n <= 1 then break end
+            local m = S_MASK[base + i]
+            if S_DONE[base + i] == 0 and POP[m] == 1 then
+                S_DONE[base + i] = 1
+                changed = true
+                local keep = bnot(m)
+                local peers = PEERS[i]
+                for k = 1, 20 do
+                    local at = base + peers[k]
+                    local x = S_MASK[at]
+                    if band(x, m) ~= 0 then
+                        x = band(x, keep)
+                        if x == 0 then return false end
+                        S_MASK[at] = x
+                    end
                 end
             end
         end
-        if not best then
-            count = count + 1
-            if count == 1 and out then for i = 1, 81 do out[i] = cells[i] end end
-            return count >= limit
+        if not changed then
+            for u = 1, 27 do
+                local unit = UNITS[u]
+                local once, twice = 0, 0
+                for k = 1, 9 do
+                    local m = S_MASK[base + unit[k]]
+                    twice = bor(twice, band(once, m))
+                    once = bor(once, m)
+                end
+                if once ~= ALL then return false end
+                local single = band(once, bnot(twice))
+                if single ~= 0 then
+                    for k = 1, 9 do
+                        local at = base + unit[k]
+                        local m = S_MASK[at]
+                        if S_DONE[at] == 0 and POP[m] > 1 and band(m, single) ~= 0 then
+                            local h = band(m, single)
+                            if POP[h] > 1 then return false end
+                            S_MASK[at] = h
+                            changed = true
+                        end
+                    end
+                end
+            end
+            if not changed then return true end
         end
-        local r, c, b = ROW[best], COL[best], BOX[best]
-        local free = best_free
-        while free ~= 0 do
-            local d = LOWEST[free]
-            local m = digitBit(d)
-            free = band(free, bnot(m))
-            cells[best] = d
-            rows[r], cols[c], boxes[b] = bor(rows[r], m), bor(cols[c], m), bor(boxes[b], m)
-            local stop = search()
-            rows[r], cols[c], boxes[b] = band(rows[r], bnot(m)), band(cols[c], bnot(m)), band(boxes[b], bnot(m))
-            cells[best] = 0
-            if stop then return true end
-        end
-        return false
     end
-    search()
-    return count
+end
+
+local function search(depth)
+    local base = depth * 81
+    if not propagate(base) then return false end
+    local best, best_n = 0, 10
+    for i = 1, 81 do
+        if S_DONE[base + i] == 0 then
+            local n = POP[S_MASK[base + i]]
+            if n < best_n then
+                best, best_n = i, n
+                if n == 2 then break end
+            end
+        end
+    end
+    if best == 0 then
+        s_count = s_count + 1
+        if s_count == 1 and s_out then
+            for i = 1, 81 do s_out[i] = LOWEST[S_MASK[base + i]] end
+        end
+        return s_count >= s_limit
+    end
+    local next_base = base + 81
+    local free = S_MASK[base + best]
+    while free ~= 0 do
+        local m = digitBit(LOWEST[free])
+        free = band(free, bnot(m))
+        for i = 1, 81 do
+            S_MASK[next_base + i], S_DONE[next_base + i] = S_MASK[base + i], S_DONE[base + i]
+        end
+        S_MASK[next_base + best] = m
+        if search(depth + 1) then return true end
+    end
+    return false
+end
+
+-- Counts solutions of grid (81 numbers, 0 empty) up to limit; fills `out` with the first one found.
+-- With ban_cell, solutions that put ban_digit there don't count.
+function Logic.countSolutions(grid, limit, out, ban_cell, ban_digit)
+    for k = 1, 9 do used_row[k], used_col[k], used_box[k] = 0, 0, 0 end
+    for i = 1, 81 do
+        local d = grid[i]
+        if d ~= 0 then
+            local m = digitBit(d)
+            if band(bor(used_row[ROW[i]], used_col[COL[i]], used_box[BOX[i]]), m) ~= 0 then return 0 end
+            used_row[ROW[i]], used_col[COL[i]], used_box[BOX[i]] = bor(used_row[ROW[i]], m), bor(used_col[COL[i]], m), bor(used_box[BOX[i]], m)
+        end
+    end
+    -- Givens start done, with their peers' candidates already narrowed, so propagation starts at the empties.
+    for i = 1, 81 do
+        local d = grid[i]
+        if d ~= 0 then
+            S_MASK[i], S_DONE[i] = digitBit(d), 1
+        else
+            S_MASK[i], S_DONE[i] = band(ALL, bnot(bor(used_row[ROW[i]], used_col[COL[i]], used_box[BOX[i]]))), 0
+        end
+    end
+    if ban_cell then S_MASK[ban_cell] = band(S_MASK[ban_cell], bnot(digitBit(ban_digit))) end
+    s_count, s_limit, s_out = 0, limit, out
+    search(0)
+    s_out = nil
+    return s_count
+end
+
+-- Whether grid, a puzzle whose only solution was `solution` before cells i and j were cleared, still has
+-- just that one. Hunting for a different solution is cheaper than counting to two: dead ends die fast.
+local function stillUnique(grid, solution, i, j)
+    if Logic.countSolutions(grid, 1, nil, i, solution[i]) > 0 then return false end
+    if i == j then return true end
+    grid[i] = solution[i]
+    local other = Logic.countSolutions(grid, 1, nil, j, solution[j])
+    grid[i] = 0
+    return other == 0
 end
 
 -- Candidate masks for a grid: what each empty cell can still take from its peers.
 local function candidates(grid)
+    for k = 1, 9 do used_row[k], used_col[k], used_box[k] = 0, 0, 0 end
+    for i = 1, 81 do
+        local d = grid[i]
+        if d ~= 0 then
+            local m = digitBit(d)
+            used_row[ROW[i]], used_col[COL[i]], used_box[BOX[i]] = bor(used_row[ROW[i]], m), bor(used_col[COL[i]], m), bor(used_box[BOX[i]], m)
+        end
+    end
     local cand = {}
     for i = 1, 81 do
         if grid[i] ~= 0 then
             cand[i] = 0
         else
-            local m = ALL
-            for _, j in ipairs(PEERS[i]) do
-                if grid[j] ~= 0 then m = band(m, bnot(digitBit(grid[j]))) end
-            end
-            cand[i] = m
+            cand[i] = band(ALL, bnot(bor(used_row[ROW[i]], used_col[COL[i]], used_box[BOX[i]])))
         end
     end
     return cand
@@ -153,6 +235,24 @@ local function placeLogical(grid, cand, i, d)
     for _, j in ipairs(PEERS[i]) do cand[j] = band(cand[j], m) end
 end
 
+-- Whether cell j belongs to unit u.
+local function inUnit(j, u)
+    if u <= 9 then return ROW[j] == u end
+    if u <= 18 then return COL[j] == u - 9 end
+    return BOX[j] == u - 18
+end
+
+local function eliminate(cand, unit, keep_out, m)
+    local changed = false
+    for _, j in ipairs(UNITS[unit]) do
+        if not inUnit(j, keep_out) and band(cand[j], m) ~= 0 then
+            cand[j] = band(cand[j], bnot(m))
+            changed = true
+        end
+    end
+    return changed
+end
+
 -- Locked candidates: a digit confined to one line inside a box (or to one box inside a line) leaves
 -- the rest of that line (or box).
 local function lockedCandidates(cand)
@@ -160,31 +260,23 @@ local function lockedCandidates(cand)
     for u = 1, 27 do
         for d = 1, 9 do
             local m = digitBit(d)
-            local cells = {}
+            local n, row, col, box, same_row, same_col, same_box = 0, 0, 0, 0, true, true, true
             for _, i in ipairs(UNITS[u]) do
-                if band(cand[i], m) ~= 0 then cells[#cells + 1] = i end
-            end
-            if #cells >= 2 then
-                local others = {}
-                local function same(key)
-                    for k = 2, #cells do if key[cells[k]] ~= key[cells[1]] then return false end end
-                    return true
-                end
-                if u > 18 then
-                    if same(ROW) then others[#others + 1] = UNITS[ROW[cells[1]]] end
-                    if same(COL) then others[#others + 1] = UNITS[9 + COL[cells[1]]] end
-                elseif same(BOX) then
-                    others[#others + 1] = UNITS[18 + BOX[cells[1]]]
-                end
-                for _, unit in ipairs(others) do
-                    for _, j in ipairs(unit) do
-                        local inside = false
-                        for _, i in ipairs(UNITS[u]) do if i == j then inside = true break end end
-                        if not inside and band(cand[j], m) ~= 0 then
-                            cand[j] = band(cand[j], bnot(m))
-                            changed = true
-                        end
+                if band(cand[i], m) ~= 0 then
+                    n = n + 1
+                    if n == 1 then
+                        row, col, box = ROW[i], COL[i], BOX[i]
+                    else
+                        same_row, same_col, same_box = same_row and ROW[i] == row, same_col and COL[i] == col, same_box and BOX[i] == box
                     end
+                end
+            end
+            if n >= 2 then
+                if u > 18 then
+                    if same_row and eliminate(cand, row, u, m) then changed = true end
+                    if same_col and eliminate(cand, 9 + col, u, m) then changed = true end
+                elseif same_box and eliminate(cand, 18 + box, u, m) then
+                    changed = true
                 end
             end
         end
@@ -235,15 +327,25 @@ function Logic.solvesWith(given, tier)
                 end
             end
         end
+        -- Hidden singles: a digit with one place left in a unit.
         for u = 1, 27 do
-            for d = 1, 9 do
-                local m, at, n = digitBit(d), nil, 0
-                for _, i in ipairs(UNITS[u]) do
-                    if band(cand[i], m) ~= 0 then at, n = i, n + 1 end
-                end
-                if n == 1 then
-                    placeLogical(grid, cand, at, d)
-                    progress = true
+            local unit = UNITS[u]
+            local once, twice = 0, 0
+            for k = 1, 9 do
+                local m = cand[unit[k]]
+                twice = bor(twice, band(once, m))
+                once = bor(once, m)
+            end
+            local single = band(once, bnot(twice))
+            if single ~= 0 then
+                for k = 1, 9 do
+                    local i = unit[k]
+                    local m = band(cand[i], single)
+                    if m ~= 0 then
+                        if POP[m] > 1 then return false end
+                        placeLogical(grid, cand, i, LOWEST[m])
+                        progress = true
+                    end
                 end
             end
         end
@@ -290,40 +392,54 @@ local function fullGrid(rnd)
     return out
 end
 
+-- Whether the techniques below the difficulty's `needs` fail on grid, so it isn't too easy.
+local function hardEnough(grid, diff)
+    return diff.needs < 2 or not Logic.solvesWith(grid, diff.needs - 1)
+end
+
 -- Removes clue pairs (180° symmetric) in random order while the puzzle stays unique and, below tier 3,
--- solvable by that tier's techniques; stops at the target clue count.
+-- solvable by that tier's techniques; stops at the target clue count once the puzzle is hard enough
+-- (past the target, so a Medium that singles still crack loses a few more). Returns grid, clues, hard.
 local function carve(solution, diff, rnd)
     local grid = {}
     for i = 1, 81 do grid[i] = solution[i] end
     local clues = 81
     for _, i in ipairs(shuffled(81, rnd)) do
-        if clues <= diff.clues then break end
         local j = 82 - i
         if grid[i] ~= 0 then
             local a, b = grid[i], grid[j]
             grid[i], grid[j] = 0, 0
-            local ok = Logic.countSolutions(grid, 2) == 1 and (diff.tier >= 3 or Logic.solvesWith(grid, diff.tier))
+            -- Solving by technique never guesses, so it also proves the solution unique.
+            local ok
+            if diff.tier >= 3 then ok = stillUnique(grid, solution, i, j) else ok = Logic.solvesWith(grid, diff.tier) end
             if ok then
                 clues = clues - (i == j and 1 or 2)
+                if clues <= diff.clues and hardEnough(grid, diff) then return grid, clues, true end
             else
                 grid[i], grid[j] = a, b
             end
         end
     end
-    return grid
+    return grid, clues, hardEnough(grid, diff)
 end
 
--- Returns given, solution (81 numbers each) for a difficulty key and seed.
+-- Returns given, solution (81 numbers each) for a difficulty key and seed. One greedy carve stops at a
+-- minimal puzzle whose size depends on the removal order (Hard lands near 27), so fresh grids are carved
+-- within the attempt budget and the best kept.
 function Logic.generate(diff_key, seed)
     local diff = Logic.diff(diff_key)
     local rnd = Logic.rng(seed)
-    local given, solution
-    for _ = 1, 30 do
-        solution = fullGrid(rnd)
-        given = carve(solution, diff, rnd)
-        if diff.needs < 2 or not Logic.solvesWith(given, diff.needs - 1) then break end
+    local best_given, best_solution, best_clues, best_hard
+    for _ = 1, diff.attempts do
+        local solution = fullGrid(rnd)
+        local given, clues, hard = carve(solution, diff, rnd)
+        local better = not best_given or (hard and not best_hard) or (hard == best_hard and clues < best_clues)
+        if better then
+            best_given, best_solution, best_clues, best_hard = given, solution, clues, hard
+        end
+        if hard and clues <= diff.clues then break end
     end
-    return given, solution
+    return best_given, best_solution
 end
 
 function Logic.new(diff_key, seed)
