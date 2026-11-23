@@ -37,3 +37,9 @@ Read this before opening `frontend/ui/uimanager.lua`. Checked against the local 
 - `frontend/ui/uimanager.lua`: the long doc comment above `setDirty`, then `setDirty`, `_refresh` (promotion, downgrade, merge), `_repaint`, and `widgetRepaint`/`widgetInvert`.
 - `frontend/ui/elements/flash_ui.lua`, `avoid_flashing_ui.lua`, and `screen_eink_opt_menu_table.lua`: the e-ink menu.
 - `frontend/device/devicelistener.lua` `onRequestSuspend`: sleep the device (`ink eval` with a broadcast `Event:new("RequestSuspend")` on `nextTick`).
+
+## Trails, ghosts and what tools can't see (2026-11-23)
+- `ink shot` and `ink render` read the framebuffer, which is always perfect. Trails, ghosts and blank spots exist only on the panel, so no screenshot shows them; only Lukas's eye does.
+- Measure the panel's real waveform times with `ink probe waveform` before trusting any "live time" constant. Aura One: A2 119-190 ms, UI 261-298 ms, flash 261-298 ms (blocking), A2 waking after ~1 s idle 326-368 ms. A refresh sent over pixels still updating leaves black or white trails.
+- A2 always leaves residue: anything driven with A2 needs one UI pass when the movement ends.
+- `ink replay FILE --count` uses the probed times for its "over live" counts once the probe ran in that KOReader session.
