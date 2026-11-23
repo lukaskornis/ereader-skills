@@ -60,11 +60,11 @@ function Panel:stepRow(bb, id, x, y, value, max, on_set, paint_bar)
     if not paint_bar then k:text(bb, tostring(value), "subtitle", k:px(k.W - G - STEP - G), k:px(y + 20), "end") end
     local function set(v) on_set(math.max(0, math.min(max, v))) end
     local bar = { x = k:px(bar_x), y = k:px(y - 4), w = k:px(bar_w), h = k:px(STEP + 8) }
-    local live_r = { x = k:px(bar_x), y = k:px(y - 4), w = k:px(k.W - G - STEP - bar_x), h = k:px(STEP + 8) }
+    local band = { y = k:px(y - 12), h = k:px(STEP + 44) }
     local function drag(px) set(math.floor((px - bar.x) / bar.w * max + 0.5)) end
-    table.insert(self.hits, { id = id .. "-", r = minus, live_r = live_r, drag = drag, step = function(n) set(value - n) end })
-    table.insert(self.hits, { id = id .. "+", r = plus, live_r = live_r, drag = drag, step = function(n) set(value + n) end })
-    table.insert(self.hits, { id = id, r = bar, live_r = live_r, drag = drag })
+    table.insert(self.hits, { id = id .. "-", r = minus, band = band, drag = drag, step = function(n) set(value - n) end })
+    table.insert(self.hits, { id = id .. "+", r = plus, band = band, drag = drag, step = function(n) set(value + n) end })
+    table.insert(self.hits, { id = id, r = bar, band = band, drag = drag })
 end
 
 function Panel:paintMain(bb)
