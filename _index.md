@@ -13,6 +13,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `ui-style.md` | UI rulebook for every app: shared component kit, grid, look, behaviour, process, token-lean mock rounds. Read before any UI work |
 | `koreader-apps.md` | Starting or continuing a plugin app: layout, Mac logic tests, Shelf tile, UI rules, fast dev loop, cheap screen checks, handoffs, extension points |
 | `koreader-patches.md` | Writing user patches or plugins: stages, menu items, refresh, busybox gotchas |
+| `panel.md` | Simulated e-ink panel on the emulator: trails and ghosts in screenshots, residue counts for tests |
 | `koreader-redraw.md` | How KOReader repaints and refreshes: setDirty, modes, promotion, e-ink settings, measured timings. Read before uimanager.lua |
 | `minesweeper/minesweeper.md` | The Minesweeper plugin: four sizes, three difficulties, no-guess boards, hints, undo, Mac logic test |
 | `typewriter/typewriter.md` | The typewriter: type on the Kobo with the Mac keyboard (`ink type`), plugin, relay, latency |

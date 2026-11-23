@@ -26,7 +26,9 @@ end
 
 -- macOS clips a window to the display, so the screen is sized apart from it: an Aura One page (1404x1872)
 -- stretched into a small hidden window. Same steps as the SDL resize handler, with the size forced.
-local W, H = 1404, 1872
+-- On an 8-bit screen (EMU_BB8) rows must be whole 8-byte words, as the reader's padded stride is, or Glow's
+-- refresh diff falls back to plain fast refreshes; 4 px wider is the cost.
+local W, H = os.getenv("EMULATE_BB_TYPE") == "BB8" and 1408 or 1404, 1872
 local function forceSize()
     local Event = require("ui/event")
     local screen = Device.screen

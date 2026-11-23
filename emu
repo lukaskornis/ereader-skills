@@ -67,7 +67,7 @@ cmd_start() {
     # -j launches hidden and -g keeps focus where it is; the window is then hidden from inside (below).
     open -j -g -a "$APP" --stdout "$LOG" --stderr "$LOG" \
         --env KO_HOME="$DATA" --env EMULATE_READER_W=351 --env EMULATE_READER_H=468 \
-        --env EMULATE_READER_DPI=300 --env EMULATE_BW_SCREEN=1
+        --env EMULATE_READER_DPI=300 --env EMULATE_BW_SCREEN=1 ${EMU_BB8:+--env EMULATE_BB_TYPE=BB8}
     wait_for "$READY" 1500 || die "KOReader did not come up in 30 s (emu log)"
     echo started
 }
@@ -143,6 +143,18 @@ cmd_replay() {
 local ok, n = pcall(R.play, R.load('$1'), advance); advance(2); restore(); return ok and (n .. ' inputs replayed') or ('error: ' .. tostring(n))"
 }
 
+# Simulated e-ink panel (panel.lua): on hooks refreshes, shot writes what the panel shows, residue counts pixels
+# it still gets wrong, off unhooks.
+cmd_panel() {
+    case "${1:-}" in
+        on) cmd_eval "if not EMU_PANEL then EMU_PANEL = dofile('$HERE/panel.lua').attach() end; return 'panel on'" ;;
+        shot) cmd_eval "if not EMU_PANEL then return 'error: panel off (emu panel on)' end; EMU_PANEL.shot('${2:-/tmp/emu_panel.png}'); return '${2:-/tmp/emu_panel.png}'" ;;
+        residue) cmd_eval "if not EMU_PANEL then return 'error: panel off (emu panel on)' end; return EMU_PANEL.residue() .. ' px'" ;;
+        off) cmd_eval "if EMU_PANEL then EMU_PANEL.detach(); EMU_PANEL = nil end; return 'panel off'" ;;
+        *) die "usage: emu panel on|shot [OUT]|residue|off" ;;
+    esac
+}
+
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -155,8 +167,9 @@ case "$cmd" in
     tap) cmd_tap "$@" ;;
     replay) cmd_replay "$@" ;;
     open) cmd_open "$@" ;;
+    panel) cmd_panel "$@" ;;
     log) tail -n "${1:-40}" "$LOG" ;;
     show) eval_lua 'EMU.show(); return "shown"' ;;
     hide) eval_lua 'EMU.hide(); return "hidden"' ;;
-    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|log [N]|show|hide" ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|open NAME|panel on|shot|residue|off|log [N]|show|hide" ;;
 esac
