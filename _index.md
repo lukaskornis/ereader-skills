@@ -34,6 +34,8 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `prof-open.lua` | `ink -d kobo eval - < prof-open.lua`, open a book, then read `_G.PO.log`: each book-open stage (popup, document open, every module, crengine load and render, events) and every panel refresh with its waveform |
 | `burst.sh`, `burst-timers.lua`, `panel-probe.lua` | Swipe-burst test: `ink sh 'cat > /tmp/burst.sh' < burst.sh` (plus `inject.lua` to `/tmp/inject.lua`), then `ink sh 'cd <koreader> && eval $(./fbink -e); set -- 10 140; . /tmp/burst.sh'`; it prints when the last page was painted and the panel done after the last swipe. For per-turn detail, `ink eval - <` the two Lua files first and read `_G.BT.log` |
 | `reload.lua` | Plugin hot-reload script `ink reload` runs inside KOReader; no direct use |
+| `paperkit_mock.py` | Mock generator with the paper kit's components and numbers; mocks are a few calls, rendered to SVG and a small PNG |
+| `probes/*.lua` | One-line state checks for `ink probe` (light, sensor, stack) and the off-screen painter behind `ink render` |
 | `ink` | The Wi-Fi dev kit CLI, symlinked to `~/.local/bin/ink` |
 | `inject.lua` | Touch injector `ink` runs on the device; no direct use |
 | `fbz.lua` | Screenshot grabber `ink shot` runs on the device: zstd-compresses the framebuffer; no direct use |

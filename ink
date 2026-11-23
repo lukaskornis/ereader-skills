@@ -18,6 +18,8 @@ Usage: ink [-d DEVICE] <command> [args]
   sh CMD...                    run a shell command on the device; under an agent, output over 150 lines is cut (INK_ALL=1 lifts it)
   eval CODE | -                run Lua inside the running KOReader, print the result (needs the ink-eval patch)
   reload NAME [DIR]            push plugin DIR (optional), hot-reload plugin NAME, return once painted
+  probe NAME                   run probes/NAME.lua inside KOReader: light, sensor, stack (one line of state)
+  render [OUT.png] [--max N]   paint the top window off screen and pull it (400 px); the screen is untouched
   install [shelf|patches|all]  put the Shelf plugin and/or the speed patches on the device, restart if changed (all)
   type                         type on the reader with this keyboard (typewriter plugin); Ctrl-C ends
   find                         rescan the subnet for the device
@@ -437,6 +439,35 @@ def cmd_reload(dev, args):
         sys.exit(1)
 
 
+def cmd_probe(dev, args):
+    if len(args) != 1:
+        names = sorted(n[:-4] for n in os.listdir(os.path.join(HERE, "probes")) if n.endswith(".lua"))
+        die("probe needs a NAME: " + ", ".join(names))
+    path = os.path.join(HERE, "probes", args[0] + ".lua")
+    if not os.path.exists(path):
+        die(f"no probe {args[0]}")
+    with open(path) as f:
+        out = eval_lua(dev, f.read())
+    print(out)
+    if out.startswith("error"):
+        sys.exit(1)
+
+
+def cmd_render(dev, args):
+    args, max_side = take_flag(args, "--max", SHOT_MAX)
+    out = os.path.abspath(args[0]) if args else f"/tmp/ink_{dev.name}_render.png"
+    with open(os.path.join(HERE, "probes", "render.lua")) as f:
+        name = eval_lua(dev, f.read())
+    if name.startswith("error"):
+        die(name)
+    png = dev.run("cat /tmp/ink-render.png", binary=True).stdout
+    with open(out, "wb") as f:
+        f.write(png)
+    if int(max_side):
+        subprocess.run(["sips", "-Z", str(max_side), out], capture_output=True, check=True)
+    print(f"{out} ({name})")
+
+
 def cmd_type(dev, args):
     buttons = dev.paths.get("buttons")
     if not buttons:
@@ -714,7 +745,7 @@ def main():
         "tap": lambda d, a: cmd_gesture(d, "tap", a),
         "hold": lambda d, a: cmd_gesture(d, "hold", a),
         "swipe": lambda d, a: cmd_gesture(d, "swipe", a),
-        "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "type": cmd_type,
+        "time": cmd_time, "eval": cmd_eval, "reload": cmd_reload, "probe": cmd_probe, "render": cmd_render, "type": cmd_type,
         "install": cmd_install,
     }
     if command not in handlers:

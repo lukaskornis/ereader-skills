@@ -43,8 +43,10 @@ Read this before any UI work. Collected from Lukas's reviews, 2026-11-16 to 2026
 - Test on the Mac where possible. The reader is for the final manual check.
 
 ## Token-lean UI iterations
-- Mocks: write a small Python or SVG generator once (`<app>/mock.py`). Each review round edits only its constants and calls, then re-renders: `rsvg-convert -w 900 mock.svg -o <scratchpad>/m.png`. Never regenerate the whole file in chat.
-- Look at a render once per round at 900 px wide, not 1800. Send the SVG to Lukas with SendUserFile; don't load the visualize guide.
-- Code: change files with small Edit patches, never rewrite whole files. Read KOReader sources with narrow `grep -n` plus `sed -n` line ranges, not long dumps.
-- Device checks: state as text through `ink eval` first; one screenshot at the end of a check, at the default 400 px.
+- Mocks: `paperkit_mock.py` has the kit's components with the kit's numbers. A mock is `<app>/mock.py`, a few calls on `Screen`; each review round edits only those calls and numbers, then `render([...], "<app>/mock.svg", png="<scratchpad>/m.png", width=400)`. Look at the PNG once, send the SVG with SendUserFile, and never hand-write SVG or load the visualize guide.
+- Deploy: `ink reload <name> <plugin dir>` pushes the whole folder and hot-reloads it (~140 ms). Never push files one by one or restart.
+- State as one line: `ink probe light|sensor|stack` (scripts in `probes/`; add one for any check you repeat).
+- Look without touching the reader: `ink render` paints the top window off screen into a 400 px PNG. `ink shot` only when the real panel matters.
+- Mac first: `emu` (see `emulator.md`) runs the same checks in a KOReader on the Mac; the reader is for the final manual check.
+- Code: change files with small Edit patches, never rewrite whole files. Read KOReader sources with narrow `grep -n` plus `sed -n` line ranges.
 - Clear after every slice and after each mock round that ends in an OK. The handoff names the mock file, the kit and this rulebook, not their contents.
