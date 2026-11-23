@@ -1,6 +1,6 @@
 --[[--
 Books: browse, search and download public-domain books (Project Gutenberg through the Gutendex API).
-This file is the plugin entry; screens are browser.lua (home, results) and detail.lua, pure rules are in logic.lua,
+This file is the plugin entry; screens are paper-kit Pages: browser.lua (home, results), filter.lua and detail.lua, pure rules are in logic.lua,
 disk and settings in store.lua, transfers in net.lua. See books.md.
 --]]--
 
@@ -9,6 +9,11 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
+-- While a plugin loads, package.path holds only its own folder, so the shared paper kit is added by hand.
+local PLUGINS = DIR:match("^(.*/)[^/]+/$")
+if not package.path:find("paperkit.koplugin", 1, true) then
+    package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
+end
 
 -- `ink reload` re-runs this file; forget the modules loaded by path so they are read again.
 for key in pairs(package.loaded) do

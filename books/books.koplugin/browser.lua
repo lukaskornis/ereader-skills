@@ -1,25 +1,16 @@
 --[[--
-Books: the browser screen. Two modes in one full-screen widget:
-- home: search field, shelves (Popular, Recently added), a strip of cached popular covers, topic chips, recent searches
-- results: a page of books as a cover grid or a list; swipe or the footer arrows turn pages, a swipe past the last
-  loaded page fetches the next Gutendex page. Sort and language sit in the header.
-Fetching, caching and layout decisions live in net.lua, store.lua and logic.lua.
+Books: the browser, one paper Page with two modes:
+- home: search field, the two shelves (Popular, Recently added) as tiles, topic buttons, recent searches and a strip
+  of cached popular covers in the height that is left
+- results: a page of books as a cover grid or a list; swipes or the footer chevrons turn pages, and turning past the
+  last loaded page fetches the next Gutendex page. The bar's adjustments icon opens the filter page (sort, language).
+Fetching and caching live in feed.lua (mixed in), net.lua and store.lua; layout rules in logic.lua.
 --]]--
 
-local ButtonDialog = require("ui/widget/buttondialog")
-local CenterContainer = require("ui/widget/container/centercontainer")
-local Geom = require("ui/geometry")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan = require("ui/widget/horizontalspan")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local InputDialog = require("ui/widget/inputdialog")
-local LeftContainer = require("ui/widget/container/leftcontainer")
-local RightContainer = require("ui/widget/container/rightcontainer")
-local OverlapGroup = require("ui/widget/overlapgroup")
-local TopContainer = require("ui/widget/container/topcontainer")
 local UIManager = require("ui/uimanager")
-local VerticalGroup = require("ui/widget/verticalgroup")
-local VerticalSpan = require("ui/widget/verticalspan")
+local Kit = require("paper.kit")
+local Page = require("paper.page")
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
 local function mod(name)
@@ -27,31 +18,26 @@ local function mod(name)
     if package.loaded[key] == nil then package.loaded[key] = dofile(DIR .. name .. ".lua") end
     return package.loaded[key]
 end
-local Base = mod("kit")
 local Logic = mod("logic")
-local Net = mod("net")
 local Store = mod("store")
 
-local WHITE, GREY = Base.WHITE, Base.GREY
-
 local COLS = 3
-local HEADER_U = 22
-local FOOTER_U = 18
-local PAD_U = 8
-local GAP_U = 6
-local LIST_ROW_U = 38
+local RECENT_CHARS = 24
+local STRIP_COVERS = 4
+local STRIP_MIN_U = 60
 
-local Browser = Base:extend{
-    name = "books_browser",
+local Browser = Page:extend{
     is_books_browser = true,
+    icon = "books-online",
+    title = "Books",
     plugin = nil,
 }
 
--- The data side lives in feed.lua.
+-- The data side lives in feed.lua; its refresh calls land on the page's diffing repaint.
 for name, fn in pairs(mod("feed")) do Browser[name] = fn end
 
 function Browser:init()
-    self:setup()
+    Page.init(self)
     self.mode = "home"
     self.view = Store.get("view", "grid")
     self.lang = Store.language()
@@ -59,245 +45,56 @@ function Browser:init()
     self.books, self.shown = {}, {}
     self.page = 1
     self.token = 0
-    self:rebuild()
+    -- Kit.Input.mix copied its onSwipe onto the instance, so the page's own goes there too.
+    self.onSwipe = function(_, _, ges) return self:swipe(ges) end
     self:warmHome()
 end
 
--- Header --------------------------------------------------------------------------------------------------------------
+-- Repaint after the paging is brought up to date, so cover fetches see the page that will show.
+function Browser:refresh()
+    if self.mode == "results" then self:paginate(self:perPage()) end
+    Page.refresh(self)
+end
+Browser.refreshBody = Browser.refresh
 
-function Browser:headerButton(icon, callback, on)
-    local button = self:tappable(
-        FrameContainer:new{ padding = 0, bordersize = 0, background = on and Base.BLACK or nil, self:icon(icon, 13, on) },
-        callback, { pad_x = self:px(3), pad_y = self:px(3) })
-    return button
+-- Layout --------------------------------------------------------------------------------------------------------------
+
+function Browser:footerH() return self.kit:px(Kit.BUTTON) end
+
+function Browser:bodyRect()
+    local k = self.kit
+    local top = k:px(Kit.TOPBAR)
+    return { x = 0, y = top, w = self.dimen.w, h = self.dimen.h - top - self:footerH() }
 end
 
-function Browser:langChip()
-    local code = self.lang == "all" and "ALL" or self.lang:upper()
-    local chip = HorizontalGroup:new{ align = "center", self:icon("globe", 12), HorizontalSpan:new{ width = self:px(2) },
-        self:text(code, 9, "bold") }
-    return self:tappable(chip, function() self:pickLanguage() end, { pad_x = self:px(3), pad_y = self:px(3) })
+-- Grid cells: rows rounded to the nearest whole number, covers shortened (never below 1.2 : 1) so they fill the body.
+function Browser:gridCell()
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local w = math.floor((self.dimen.w - (COLS + 1) * G) / COLS)
+    local text_h = math.floor(G / 2) + 3 * k:lineHeight("small")
+    local room = self:bodyRect().h - G
+    local rows = math.max(1, math.floor(room / (math.floor(w * 1.5) + text_h + G) + 0.5))
+    local cover_h = math.min(math.floor(w * 1.5), math.floor(room / rows) - G - text_h)
+    if rows > 1 and cover_h < w * 1.2 then
+        rows = rows - 1
+        cover_h = math.min(math.floor(w * 1.5), math.floor(room / rows) - G - text_h)
+    end
+    return w, cover_h, cover_h + text_h, rows
 end
 
-function Browser:buildHeader()
-    local left = self:headerButton(self.mode == "home" and "close" or "back", function() self:goBack() end)
-    local right = HorizontalGroup:new{ align = "center" }
-    if self.mode == "results" then
-        table.insert(right, self:headerButton(self.view == "grid" and "list" or "grid", function() self:toggleView() end))
-        table.insert(right, self:headerButton("sort", function() self:pickSort() end))
-    end
-    table.insert(right, self:langChip())
-    local title = self.mode == "home" and "Books" or Logic.queryLabel(self.query)
-    local title_w = self.width - self:px(PAD_U) * 2 - left:getSize().w - right:getSize().w - self:px(6)
-    local row = HorizontalGroup:new{ align = "center",
-        HorizontalSpan:new{ width = self:px(PAD_U - 3) }, left, HorizontalSpan:new{ width = self:px(3) },
-        self:text(title, 14, "serif_bold", title_w),
-    }
-    local hh = self:px(HEADER_U)
-    local header = OverlapGroup:new{ dimen = Geom:new{ w = self.width, h = hh },
-        LeftContainer:new{ dimen = Geom:new{ w = self.width, h = hh }, row },
-        RightContainer:new{ dimen = Geom:new{ w = self.width, h = hh },
-            HorizontalGroup:new{ right, HorizontalSpan:new{ width = self:px(PAD_U - 3) } } },
-    }
-    return VerticalGroup:new{ align = "left", header, self:hline() }
+function Browser:listRowH()
+    local k = self.kit
+    return 2 * k:lineHeight("subtitle") + k:lineHeight("small") + k:px(Kit.G)
 end
 
--- Home ----------------------------------------------------------------------------------------------------------------
-
-function Browser:chip(label, callback, color)
-    local inner = HorizontalGroup:new{ align = "center", self:text(label, 9.5, "plain", nil, color) }
-    return self:tappable(inner, callback, {
-        bordersize = self.line_w, radius = self:px(7), pad_x = self:px(6), pad_y = self:px(3.5),
-    })
-end
-
--- Rows of chips that wrap by measured width.
-function Browser:chipRows(chips, width)
-    local rows, row, used = VerticalGroup:new{ align = "left" }, nil, 0
-    local gap = self:px(4)
-    for _, chip in ipairs(chips) do
-        local w = chip:getSize().w
-        if not row or used + w > width then
-            if row then table.insert(rows, VerticalSpan:new{ width = gap }) end
-            row = HorizontalGroup:new{}
-            table.insert(rows, row)
-            used = 0
-        end
-        if used > 0 then table.insert(row, HorizontalSpan:new{ width = gap }) used = used + gap end
-        table.insert(row, chip)
-        used = used + w
-    end
-    return rows
-end
-
-function Browser:homeStrip(inner_w)
-    local url = Logic.buildUrl({ sort = "popular", lang = self.lang })
-    local cached = Store.readPage(url)
-    if not cached then return nil end
-    local gap = self:px(5)
-    local cover_w = math.floor((inner_w - 3 * gap) / 4)
-    local row = HorizontalGroup:new{ align = "top" }
-    local count = 0
-    for _, book in ipairs(Logic.sortBooks(Logic.filterLanguage(cached.page.books, self.lang), "popular")) do
-        if Store.cover(book.id) then
-            if count > 0 then table.insert(row, HorizontalSpan:new{ width = gap }) end
-            table.insert(row, self:tappable(self:cover(book, cover_w, math.floor(cover_w * 1.5)), function() self:openDetail(book) end))
-            count = count + 1
-            if count == 4 then break end
-        end
-    end
-    if count == 0 then return nil end
-    return row
-end
-
-function Browser:buildHome()
-    local pad = self:px(PAD_U)
-    local inner_w = self.width - 2 * pad
-    local body = VerticalGroup:new{ align = "left" }
-    table.insert(body, VerticalSpan:new{ width = self:px(8) })
-    local search_w = inner_w - 2 * self:px(8) - 2 * self.line_w
-    local search = LeftContainer:new{ dimen = Geom:new{ w = search_w, h = self:px(14) },
-        HorizontalGroup:new{ align = "center", self:icon("search", 12), HorizontalSpan:new{ width = self:px(5) },
-            self:text("Search title or author", 10.5, "serif", search_w - self:px(20), GREY) } }
-    table.insert(body, HorizontalGroup:new{ HorizontalSpan:new{ width = pad },
-        self:tappable(search, function() self:askSearch() end, {
-            bordersize = self.line_w, radius = self:px(12), pad_x = self:px(8), pad_y = self:px(6.5),
-        }) })
-    local recent = Store.get("recent", {})
-    if #recent > 0 then
-        local chips = {}
-        for i = 1, math.min(#recent, 6) do
-            local term = recent[i]
-            chips[#chips + 1] = self:chip(Logic.cutUtf8(term, 24), function() self:openQuery({ search = term }) end, GREY)
-        end
-        table.insert(body, VerticalSpan:new{ width = self:px(6) })
-        table.insert(body, HorizontalGroup:new{ HorizontalSpan:new{ width = pad }, self:chipRows(chips, inner_w) })
-    end
-    table.insert(body, VerticalSpan:new{ width = self:px(8) })
-    local tiles = HorizontalGroup:new{ HorizontalSpan:new{ width = pad } }
-    local tile_w = math.floor((inner_w - self:px(GAP_U)) / 2)
-    for i, shelf in ipairs(Logic.SHELVES) do
-        if i > 1 then table.insert(tiles, HorizontalSpan:new{ width = self:px(GAP_U) }) end
-        local content = CenterContainer:new{ dimen = Geom:new{ w = tile_w - 2 * self.line_w, h = self:px(34) },
-            HorizontalGroup:new{ align = "center", self:icon(shelf.icon, 15), HorizontalSpan:new{ width = self:px(5) },
-                self:text(shelf.label, 11.5, "serif_bold") } }
-        table.insert(tiles, self:tappable(content, function() self:openQuery({ sort = shelf.query.sort, shelf = shelf.id }) end,
-            { bordersize = self.line_w, radius = self:px(5) }))
-    end
-    table.insert(body, tiles)
-    local strip = self:homeStrip(inner_w)
-    if strip then
-        table.insert(body, VerticalSpan:new{ width = self:px(8) })
-        table.insert(body, HorizontalGroup:new{ HorizontalSpan:new{ width = pad }, strip })
-    end
-    table.insert(body, VerticalSpan:new{ width = self:px(10) })
-    local chips = {}
-    for _, topic in ipairs(Logic.TOPICS) do
-        chips[#chips + 1] = self:chip(topic.label, function() self:openQuery({ topic = topic.topic }) end)
-    end
-    table.insert(body, HorizontalGroup:new{ HorizontalSpan:new{ width = pad }, self:chipRows(chips, inner_w) })
-    return body
-end
-
--- Results -------------------------------------------------------------------------------------------------------------
-
-function Browser:authorLine(book, width)
-    local line = HorizontalGroup:new{ align = "center" }
-    local used = 0
-    if Store.downloadedPath(book.id) then
-        local check = self:icon("check", 7.5)
-        table.insert(line, check)
-        table.insert(line, HorizontalSpan:new{ width = self:px(1.5) })
-        used = check:getSize().w + self:px(1.5)
-    end
-    table.insert(line, self:text(book.author, 7.5, "plain", width - used, GREY))
-    return line
-end
-
-function Browser:gridCell(book, cell_w, cover_h)
-    local group = VerticalGroup:new{ align = "left",
-        self:cover(book, cell_w, cover_h),
-        VerticalSpan:new{ width = self:px(2.5) },
-        self:box(Logic.shortTitle(book.title), 8, "serif", cell_w, 2),
-        self:authorLine(book, cell_w),
-    }
-    return self:tappable(group, function() self:openDetail(book) end)
-end
-
-function Browser:listRow(book, row_w)
-    local pad = self:px(PAD_U)
-    local cover_h = self:px(LIST_ROW_U - 5)
-    local cover_w = math.floor(cover_h / 1.5)
-    local text_w = row_w - 2 * pad - cover_w - self:px(6)
-    local count = HorizontalGroup:new{ align = "center", self:icon("download", 7.5), HorizontalSpan:new{ width = self:px(1.5) },
-        self:text(Logic.countText(book.downloads), 7.5, "plain", nil, GREY) }
-    local count_w = count:getSize().w
-    local meta = HorizontalGroup:new{ align = "center",
-        self:authorLine(book, text_w - count_w - self:px(4)),
-    }
-    meta = OverlapGroup:new{ dimen = Geom:new{ w = text_w, h = self:lineHeight(7.5) },
-        meta,
-        HorizontalGroup:new{ HorizontalSpan:new{ width = text_w - count_w }, count },
-    }
-    local row = HorizontalGroup:new{ align = "center",
-        HorizontalSpan:new{ width = pad },
-        self:cover(book, cover_w, cover_h),
-        HorizontalSpan:new{ width = self:px(6) },
-        VerticalGroup:new{ align = "left",
-            self:box(Logic.shortTitle(book.title), 9, "serif_bold", text_w, 2),
-            VerticalSpan:new{ width = self:px(1) },
-            meta,
-        },
-    }
-    local cell = CenterContainer:new{ dimen = Geom:new{ w = row_w, h = self:px(LIST_ROW_U) }, row }
-    return VerticalGroup:new{ align = "left", self:tappable(cell, function() self:openDetail(book) end), self:hline(Base.GREY) }
-end
-
-function Browser:emptyBody(body_h)
-    local message
-    if self.status and self.status.kind == "loading" then message = "Loading…"
-    elseif self.status and self.status.kind == "error" then message = "Couldn't load.\nTap to try again."
-    else message = "No books found." end
-    local box = self:box(message, 10.5, "serif", self.width - 2 * self:px(PAD_U), 2, "center", GREY)
-    local body = CenterContainer:new{ dimen = Geom:new{ w = self.width, h = body_h }, box }
-    if self.status and self.status.kind == "error" then return self:tappable(body, function() self:retry() end) end
-    return body
-end
-
-function Browser:buildBody(body_h)
-    if #self.shown == 0 then
-        self.paging = Logic.paginate(0, 1, 1, false)
-        return self:emptyBody(body_h)
-    end
-    local pad, gap = self:px(PAD_U), self:px(GAP_U)
-    if self.view == "list" then
-        local per_page = math.max(1, math.floor(body_h / self:px(LIST_ROW_U)))
-        self:paginate(per_page)
-        local group = VerticalGroup:new{ align = "left" }
-        for i = self.paging.first, self.paging.last do table.insert(group, self:listRow(self.shown[i], self.width)) end
-        return group
-    end
-    local cell_w = math.floor((self.width - 2 * pad - (COLS - 1) * gap) / COLS)
-    local cover_h = math.floor(cell_w * 1.5)
-    local cell_h = cover_h + self:px(2.5) + self:lineHeight(8, "NotoSerif-Regular.ttf") * 2 + self:lineHeight(7.5)
-    local rows = math.max(1, math.floor((body_h + gap) / (cell_h + gap)))
-    self:paginate(rows * COLS)
-    local group = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = self:px(5) } }
-    local i = self.paging.first
-    for r = 1, rows do
-        if i > self.paging.last then break end
-        local row = HorizontalGroup:new{ align = "top", HorizontalSpan:new{ width = pad } }
-        for c = 1, COLS do
-            if i <= self.paging.last then
-                if c > 1 then table.insert(row, HorizontalSpan:new{ width = gap }) end
-                table.insert(row, self:gridCell(self.shown[i], cell_w, cover_h))
-                i = i + 1
-            end
-        end
-        if r > 1 then table.insert(group, VerticalSpan:new{ width = gap }) end
-        table.insert(group, row)
-    end
-    return group
+function Browser:perPage()
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local body = self:bodyRect()
+    if self.view == "list" then return math.max(1, math.floor(body.h / self:listRowH())) end
+    local _, _, _, rows = self:gridCell()
+    return COLS * rows
 end
 
 function Browser:paginate(per_page)
@@ -306,78 +103,246 @@ function Browser:paginate(per_page)
     self.page = self.paging.page
 end
 
+-- Painting ------------------------------------------------------------------------------------------------------------
+
+function Browser:paintTo(bb, x, y)
+    if self.mode == "home" then
+        self.title, self.actions = "Books", { "adjustments" }
+    else
+        self.title = Logic.queryLabel(self.query)
+        self.actions = { "adjustments", self.view == "grid" and "list" or "layout-grid" }
+    end
+    Page.paintTo(self, bb, x, y)
+end
+
+function Browser:onAction(i)
+    if i == 1 then self:openFilter() elseif i == 2 then self:toggleView() end
+end
+
+function Browser:paintBody(bb, top)
+    if self.mode == "home" then self:paintHome(bb, top) else self:paintResults(bb) end
+end
+
+-- A cover frame: the cached picture, or the title set small inside it until the picture lands.
+function Browser:paintCover(bb, book, x, y, w, h)
+    local k = self.kit
+    k:box(bb, x, y, w, h)
+    local path = Store.cover(book.id)
+    if path then
+        k:image(bb, path, x + k.line, y + k.line, w - 2 * k.line, h - 2 * k.line)
+        return
+    end
+    local pad = k:px(6)
+    local lh = k:lineHeight("small")
+    local lines = math.max(1, math.min(5, math.floor((h - 2 * pad) / lh)))
+    local base = y + math.floor((h - lines * lh) / 2) + k:px(Kit.SIZES.small)
+    k:wrap(bb, Logic.shortTitle(book.title), "small", x + pad, base, w - 2 * pad, lines, "middle")
+end
+
+-- Buttons laid out left to right, wrapping at the margin; returns the y below the last row.
+function Browser:buttonRows(bb, items, y, max_rows)
+    local k = self.kit
+    local G, bh = k:px(Kit.G), k:px(Kit.BUTTON)
+    local x, row = G, 1
+    for _, item in ipairs(items) do
+        local w = k:textWidth(item.label, "subtitle") + 2 * G
+        if x > G and x + w > self.dimen.w - G then
+            if max_rows and row >= max_rows then break end
+            x, y, row = G, y + bh + k:px(Kit.SHADOW) + G, row + 1
+        end
+        local r = k:button(bb, x, y, w, bh, item.label, nil, item.on)
+        self:target(r, item.tap)
+        x = x + w + G
+    end
+    return y + bh + k:px(Kit.SHADOW) + G
+end
+
+function Browser:paintHome(bb, top)
+    local k = self.kit
+    local G, bh = k:px(Kit.G), k:px(Kit.BUTTON)
+    local W, H = self.dimen.w, self.dimen.h
+    local y = top + G
+
+    k:box(bb, G, y, W - 2 * G, bh)
+    local s = k:px(20)
+    k:icon(bb, "search", G + G, y + math.floor((bh - s) / 2), s)
+    k:text(bb, k:fit("Search title or author", "normal", W - 5 * G - s), "normal", 3 * G + s,
+        y + math.floor(bh / 2 + k:px(Kit.SIZES.normal * 0.35)))
+    self:target({ x = G, y = y, w = W - 2 * G, h = bh }, function() self:askSearch() end)
+    y = y + bh + G
+
+    local tile_w = math.floor((W - 3 * G) / 2)
+    local tile_h = k:px(32 + 16) + 3 * G
+    for i, shelf in ipairs(Logic.SHELVES) do
+        local r = k:tile(bb, G + (i - 1) * (tile_w + G), y, tile_w, tile_h, shelf.icon, shelf.label)
+        self:target(r, function() self:openQuery({ sort = shelf.query.sort, shelf = shelf.id }) end)
+    end
+    y = y + tile_h + k:px(Kit.SHADOW) + G
+
+    local topics = {}
+    for _, topic in ipairs(Logic.TOPICS) do
+        topics[#topics + 1] = { label = topic.label, tap = function() self:openQuery({ topic = topic.topic }) end }
+    end
+    y = self:buttonRows(bb, topics, y)
+
+    local recent = Store.get("recent", {})
+    if #recent > 0 then
+        local items = {}
+        for _, term in ipairs(recent) do
+            items[#items + 1] = { label = Logic.cutUtf8(term, RECENT_CHARS), tap = function() self:openQuery({ search = term }) end }
+        end
+        y = self:buttonRows(bb, items, y, 1)
+    end
+
+    self:paintStrip(bb, y, H - G - y)
+end
+
+-- Up to four cached popular covers in the height left over; nothing when too little is left.
+function Browser:paintStrip(bb, y, room)
+    local k = self.kit
+    local G = k:px(Kit.G)
+    if room < k:px(STRIP_MIN_U) then return end
+    local cached = Store.readPage(Logic.buildUrl({ sort = "popular", lang = self.lang }))
+    if not cached then return end
+    local books = {}
+    for _, book in ipairs(Logic.sortBooks(Logic.filterLanguage(cached.page.books, self.lang), "popular")) do
+        if Store.cover(book.id) then books[#books + 1] = book end
+        if #books == STRIP_COVERS then break end
+    end
+    if #books == 0 then return end
+    local w = math.floor((self.dimen.w - (STRIP_COVERS + 1) * G) / STRIP_COVERS)
+    local h = math.floor(w * 1.5)
+    if h > room then h = room; w = math.floor(h / 1.5) end
+    for i, book in ipairs(books) do
+        local x = G + (i - 1) * (w + G)
+        self:paintCover(bb, book, x, y, w, h)
+        self:target({ x = x, y = y, w = w, h = h }, function() self:openDetail(book) end)
+    end
+end
+
+-- The author on one small line, after a check when the book is already on the device.
+function Browser:paintAuthor(bb, book, x, base, w)
+    local k = self.kit
+    if Store.downloadedPath(book.id) then
+        local s = k:px(14)
+        k:icon(bb, "check", x, base - s + k:px(2), s)
+        x, w = x + s + k:px(4), w - s - k:px(4)
+    end
+    k:text(bb, k:fit(book.author or "", "small", w), "small", x, base)
+end
+
+function Browser:paintResults(bb)
+    local k = self.kit
+    local body = self:bodyRect()
+    self:paginate(self:perPage())
+    if #self.shown == 0 then
+        self:paintEmpty(bb, body)
+    elseif self.view == "list" then
+        self:paintList(bb, body)
+    else
+        self:paintGrid(bb, body)
+    end
+    self:paintFooter(bb, body.y + body.h)
+end
+
+function Browser:paintEmpty(bb, body)
+    local k = self.kit
+    local kind = self.status and self.status.kind
+    local message = kind == "loading" and "Loading…" or kind == "error" and "Couldn't load. Tap to try again."
+        or "No books found."
+    local G = k:px(Kit.G)
+    k:wrap(bb, message, "subtitle", G, body.y + math.floor(body.h / 2), body.w - 2 * G, 2, "middle")
+    if kind == "error" then self:target(body, function() self:retry() end) end
+end
+
+function Browser:paintGrid(bb, body)
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local w, cover_h, cell_h = self:gridCell()
+    local lh = k:lineHeight("small")
+    for i = self.paging.first, self.paging.last do
+        local book = self.shown[i]
+        local slot = i - self.paging.first
+        local x = G + (slot % COLS) * (w + G)
+        local y = body.y + G + math.floor(slot / COLS) * (cell_h + G)
+        self:paintCover(bb, book, x, y, w, cover_h)
+        local base = y + cover_h + math.floor(G / 2) + k:px(Kit.SIZES.small)
+        k:wrap(bb, Logic.shortTitle(book.title), "small", x, base, w, 2)
+        self:paintAuthor(bb, book, x, base + 2 * lh, w)
+        self:target({ x = x, y = y, w = w, h = cell_h }, function() self:openDetail(book) end)
+    end
+end
+
+function Browser:paintList(bb, body)
+    local k = self.kit
+    local G = k:px(Kit.G)
+    local row_h = self:listRowH()
+    local cover_h = row_h - G
+    local cover_w = math.floor(cover_h / 1.5)
+    local tx = 2 * G + cover_w
+    local tw = self.dimen.w - tx - G
+    local slh = k:lineHeight("subtitle")
+    local s = k:px(14)
+    for i = self.paging.first, self.paging.last do
+        local book = self.shown[i]
+        local y = body.y + (i - self.paging.first) * row_h
+        self:paintCover(bb, book, G, y + math.floor(G / 2), cover_w, cover_h)
+        local base = y + math.floor(G / 2) + k:px(Kit.SIZES.subtitle)
+        local n = k:wrap(bb, Logic.shortTitle(book.title), "subtitle", tx, base, tw, 2)
+        local meta = base + (n - 1) * slh + k:lineHeight("small")
+        local count = Logic.countText(book.downloads)
+        local cw = k:textWidth(count, "small")
+        k:text(bb, count, "small", self.dimen.w - G - cw, meta)
+        k:icon(bb, "download", self.dimen.w - G - cw - k:px(4) - s, meta - s + k:px(2), s)
+        self:paintAuthor(bb, book, tx, meta, tw - cw - s - 2 * G)
+        bb:paintRect(G, y + row_h - k.line, self.dimen.w - 2 * G, k.line, Kit.BLACK)
+        self:target({ x = 0, y = y, w = self.dimen.w, h = row_h }, function() self:openDetail(book) end)
+    end
+end
+
 function Browser:statusText()
-    local s = self.status
-    if not s then return nil end
-    if s.kind == "loading" then return "Loading…" end
-    if s.kind == "offline" then return "Offline · saved copy" end
-    if s.kind == "error" then return "Couldn't load · tap to retry" end
+    local kind = self.status and self.status.kind
+    if kind == "loading" then return "Loading…" end
+    if kind == "offline" then return "Offline · saved copy" end
+    if kind == "error" then return "Couldn't load · tap to retry" end
     return nil
 end
 
-function Browser:buildFooter()
-    local h = self:px(FOOTER_U)
-    local paging = self.paging or Logic.paginate(0, 1, 1, false)
-    local status = self:statusText()
-    local left = status and self:text(status, 8, "plain", self:px(110), GREY) or HorizontalSpan:new{ width = 0 }
-    if self.status and self.status.kind == "error" then left = self:tappable(left, function() self:retry() end, { pad_y = self:px(3) }) end
+function Browser:paintFooter(bb, y)
+    local k = self.kit
+    local G, W = k:px(Kit.G), self.dimen.w
+    local h = self:footerH()
+    bb:paintRect(0, y, W, k.line, Kit.BLACK)
+    local base = y + math.floor(h / 2 + k:px(Kit.SIZES.normal * 0.35))
+    local s = k:px(20)
+    local iy = base - s + k:px(3)
+    local paging = self.paging
     local label = paging.page .. " / " .. paging.count .. (self.next_page and "+" or "")
-    local nav = HorizontalGroup:new{ align = "center",
-        self:tappable(self:icon("back", 11), function() self:turn(-1) end, { pad_x = self:px(6), pad_y = self:px(3) }),
-        self:text(label, 9.5, "plain"),
-        self:tappable(self:icon("next", 11), function() self:turn(1) end, { pad_x = self:px(6), pad_y = self:px(3) }),
-    }
-    local total = self.total and #self.shown > 0 and (self.total .. " books") or ""
-    local right = self:text(total, 8, "plain", self:px(60), GREY)
-    local row = OverlapGroup:new{ dimen = Geom:new{ w = self.width, h = h },
-        CenterContainer:new{ dimen = Geom:new{ w = self.width, h = h }, nav },
-        LeftContainer:new{ dimen = Geom:new{ w = self.width, h = h },
-            HorizontalGroup:new{ HorizontalSpan:new{ width = self:px(PAD_U) }, left } },
-        RightContainer:new{ dimen = Geom:new{ w = self.width, h = h },
-            HorizontalGroup:new{ right, HorizontalSpan:new{ width = self:px(PAD_U) } } },
-    }
-    return VerticalGroup:new{ align = "left", self:hline(), row }
-end
-
--- Build and paint -----------------------------------------------------------------------------------------------------
-
-function Browser:rebuild()
-    self.hits = {}
-    local header = self:buildHeader()
-    local header_h = header:getSize().h
-    local body, footer
-    if self.mode == "home" then
-        body = self:buildHome()
-        footer = VerticalSpan:new{ width = 0 }
-        self.body_rect = Geom:new{ x = 0, y = header_h, w = self.width, h = self.height - header_h }
-        self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE, width = self.width, height = self.height,
-            dimen = Geom:new{ w = self.width, h = self.height }, VerticalGroup:new{ align = "left", header, body } }
-        return
+    local lw = k:text(bb, label, "normal", math.floor(W / 2), base, "middle")
+    local lx = math.floor((W - lw) / 2) - G - s
+    local rx = math.floor((W + lw) / 2) + G
+    k:icon(bb, "chevron-left", lx, iy, s)
+    k:icon(bb, "chevron-right", rx, iy, s)
+    self:target({ x = lx - G, y = y, w = s + 2 * G, h = h }, function() self:turn(-1) end)
+    self:target({ x = rx - G, y = y, w = s + 2 * G, h = h }, function() self:turn(1) end)
+    local side = lx - 3 * G
+    local status = self:statusText()
+    if status then
+        local sw = k:text(bb, k:fit(status, "small", side), "small", G, base)
+        if self.status.kind == "error" then self:target({ x = 0, y = y, w = sw + 2 * G, h = h }, function() self:retry() end) end
     end
-    local body_h = self.height - header_h - self:px(FOOTER_U) - self.line_w
-    body = self:buildBody(body_h)
-    footer = self:buildFooter() -- paging is known now
-    self.body_rect = Geom:new{ x = 0, y = header_h, w = self.width, h = body_h }
-    self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE, width = self.width, height = self.height,
-        dimen = Geom:new{ w = self.width, h = self.height },
-        VerticalGroup:new{ align = "left", header, TopContainer:new{ dimen = Geom:new{ w = self.width, h = body_h }, body }, footer } }
-end
-
-function Browser:refresh()
-    self:rebuild()
-    UIManager:setDirty(self, "ui")
-end
-
-function Browser:refreshBody()
-    self:rebuild()
-    UIManager:setDirty(self, "ui", self.body_rect)
+    if self.total and #self.shown > 0 then
+        k:text(bb, k:fit(self.total .. " books", "small", side), "small", W - G, base, "end")
+    end
 end
 
 -- Actions -------------------------------------------------------------------------------------------------------------
 
+function Browser:onBack() self:goBack() end
+
 function Browser:goBack()
     if self.mode == "home" then
-        UIManager:close(self, "ui")
+        self:close()
         return
     end
     self:cancelJobs()
@@ -385,6 +350,16 @@ function Browser:goBack()
     self.status = nil
     self:refresh()
     self:warmHome()
+end
+
+function Browser:swipe(ges)
+    if self.mode ~= "results" then return true end
+    if ges.direction == "west" then
+        self:turn(1)
+    elseif ges.direction == "east" then
+        if self.page == 1 then self:goBack() else self:turn(-1) end
+    end
+    return true
 end
 
 function Browser:turn(direction)
@@ -402,13 +377,6 @@ function Browser:turn(direction)
     self:fetchCovers()
 end
 
-function Browser:onSwipe(_, ges)
-    if self.mode ~= "results" then return true end
-    if ges.direction == "west" then self:turn(1)
-    elseif ges.direction == "east" then self:turn(-1) end
-    return true
-end
-
 function Browser:toggleView()
     self.view = self.view == "grid" and "list" or "grid"
     Store.set("view", self.view)
@@ -417,57 +385,32 @@ function Browser:toggleView()
     self:fetchCovers()
 end
 
-function Browser:radioDialog(title, options, current, on_pick)
-    local dialog
-    local buttons = {}
-    for _, option in ipairs(options) do
-        buttons[#buttons + 1] = { {
-            text = (option.key == current and "✓  " or "     ") .. option.label,
-            callback = function()
-                UIManager:close(dialog)
-                on_pick(option.key)
-            end,
-        } }
-    end
-    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons }
-    UIManager:show(dialog)
+function Browser:openFilter()
+    local Filter = mod("filter")
+    UIManager:show(Filter:new{ browser = self, sort = self.sort, lang = self.lang }, "ui")
 end
 
-function Browser:pickSort()
-    self:radioDialog("Sort by", Logic.SORTS, self.sort, function(key)
-        if key == self.sort then return end
-        self.sort = key
-        Store.set("sort", key)
-        self.page = 1
-        if Logic.serverSortKey(key) ~= self.server_sort then
-            self.server_sort = Logic.serverSortKey(key)
-            self:cancelJobs()
-            self.books, self.shown, self.next_page = {}, {}, nil
-            self:load(1)
-            return
-        end
-        self:reshow()
+--- From the filter page as it closes: a new language or a server-side sort refetches, a local sort reorders.
+function Browser:applyFilter(sort, lang)
+    if sort == self.sort and lang == self.lang then return end
+    local refetch = lang ~= self.lang or Logic.serverSortKey(sort) ~= self.server_sort
+    self.sort, self.lang = sort, lang
+    if self.mode == "home" then
         self:refresh()
-        self:fetchCovers()
-    end)
-end
-
-function Browser:pickLanguage()
-    self:radioDialog("Language", Logic.LANGUAGES, self.lang, function(key)
-        if key == self.lang then return end
-        self.lang = key
-        Store.set("language", key)
-        Store.flush()
-        if self.mode == "home" then
-            self:refresh()
-            self:warmHome()
-            return
-        end
-        self.page = 1
+        self:warmHome()
+        return
+    end
+    self.page = 1
+    if refetch then
+        self.server_sort = Logic.serverSortKey(sort)
         self:cancelJobs()
         self.books, self.shown, self.next_page = {}, {}, nil
         self:load(1)
-    end)
+        return
+    end
+    self:reshow()
+    self:refresh()
+    self:fetchCovers()
 end
 
 function Browser:askSearch()
@@ -496,8 +439,9 @@ function Browser:openDetail(book)
 end
 
 function Browser:onCloseWidget()
-    self.closed = true
     self:cancelJobs()
+    self.kit:freeImages()
+    Page.onCloseWidget(self)
 end
 
 return Browser

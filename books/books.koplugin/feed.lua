@@ -34,7 +34,7 @@ function Feed:cancelJobs()
     if self.cover_job then self.cover_job.cancel() self.cover_job = nil end
 end
 
-function Feed:query(page)
+function Feed:queryFor(page)
     return { search = self.query.search, topic = self.query.topic, sort = self.sort, lang = self.lang, page = page }
 end
 
@@ -55,7 +55,7 @@ end
 
 --- Page n of the current query: from a fresh cache at once, else over the network (stale copy when offline).
 function Feed:load(page_no, advance)
-    local url = Logic.buildUrl(self:query(page_no))
+    local url = Logic.buildUrl(self:queryFor(page_no))
     local cached = Store.readPage(url)
     if cached and cached.fresh then
         self:applyPage(cached.page, page_no, advance)

@@ -38,8 +38,8 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
 3. DONE: Minesweeper on paperkit (themed: mine icon/title; buttons like cells; stat icons). Emu screenshot showed its
    home screen broken at 300 dpi (labels overlapping) — fix by kit units.
 4. DONE: Word search on paperkit (mark icon, stat row, Continue button, kit toggles, size tiles, tile SOLVED card).
-5. Books on paperkit (has its own kit.lua — retire it). `emu open books` errors: main.lua:41 self nil (open is a
-   method; call with instance).
+5. DONE: Books on paperkit (browser, filter and detail are Pages; own kit.lua and icons retired; search still
+   KOReader's InputDialog until the shared keyboard).
 6. Typewriter, Claude chat lists/dialogs, Sleep quote settings on paperkit where they have screens.
 7. Shared keyboard component.
 8. Sudoku app (research best apps first with a sonnet subagent; logic.lua + golden tape; Shelf tile).

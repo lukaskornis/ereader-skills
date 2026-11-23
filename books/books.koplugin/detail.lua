@@ -1,24 +1,17 @@
 --[[--
-Books: the detail page for one book. Large cover, title, author with years, download count and language; subjects and
-the Gutenberg number sit behind a toggle. Download (or Open once saved) and Remove at the bottom. The download runs in a
-subprocess (net.lua), so the page stays live and a tap cancels it.
+Books: the detail page for one book, a paper Page. Cover on the left; title, author, years and a stat row (downloads,
+languages, size) beside it; subjects and the Gutenberg number behind a Details toggle. Download (or Open and a trash
+button once saved) at the bottom. The download runs in a subprocess (net.lua), so the page stays live and a tap on the
+status line or Cancel stops it. A swipe right closes the page.
 --]]--
 
-local BottomContainer = require("ui/widget/container/bottomcontainer")
-local CenterContainer = require("ui/widget/container/centercontainer")
 local ConfirmBox = require("ui/widget/confirmbox")
-local Geom = require("ui/geometry")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan = require("ui/widget/horizontalspan")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local InfoMessage = require("ui/widget/infomessage")
-local LeftContainer = require("ui/widget/container/leftcontainer")
-local OverlapGroup = require("ui/widget/overlapgroup")
 local UIManager = require("ui/uimanager")
-local VerticalGroup = require("ui/widget/verticalgroup")
-local VerticalSpan = require("ui/widget/verticalspan")
 local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
+local Kit = require("paper.kit")
+local Page = require("paper.page")
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)")
 local function mod(name)
@@ -26,31 +19,30 @@ local function mod(name)
     if package.loaded[key] == nil then package.loaded[key] = dofile(DIR .. name .. ".lua") end
     return package.loaded[key]
 end
-local Base = mod("kit")
 local Logic = mod("logic")
 local Net = mod("net")
 local Store = mod("store")
 
-local WHITE, BLACK, GREY = Base.WHITE, Base.BLACK, Base.GREY
-local HEADER_U = 22
-local PAD_U = 8
-local BUTTON_U = 30
 local TICK_EVERY = 3 -- polls between progress repaints (0.3 s each)
+local COVER_SHARE = 0.35
 
-local Detail = Base:extend{
-    name = "books_detail",
+local Detail = Page:extend{
     is_books_detail = true,
     book = nil,
     browser = nil,
 }
 
 function Detail:init()
-    self:setup()
+    self.title = Logic.shortTitle(self.book.title)
+    Page.init(self)
+    self.onSwipe = function(_, _, ges)
+        if ges.direction == "east" then self:close() end
+        return true
+    end
     self.expanded = false
     self.state = "idle" -- idle, waiting, downloading
     self.bytes, self.ticks = 0, 0
     self.message = nil
-    self:rebuild()
     self:fetchCover()
 end
 
@@ -71,150 +63,114 @@ function Detail:fetchCover()
     end)
 end
 
--- Layout --------------------------------------------------------------------------------------------------------------
+-- Painting ------------------------------------------------------------------------------------------------------------
 
-function Detail:button(label, icon, callback, primary)
-    local color = primary and WHITE or BLACK
-    local content = HorizontalGroup:new{ align = "center" }
-    if icon then
-        table.insert(content, self:icon(icon, 13, primary))
-        table.insert(content, HorizontalSpan:new{ width = self:px(4) })
+function Detail:paintCover(bb, x, y, w, h)
+    local k = self.kit
+    k:box(bb, x, y, w, h)
+    local path = Store.cover(self.book.id)
+    if path then
+        k:image(bb, path, x + k.line, y + k.line, w - 2 * k.line, h - 2 * k.line)
+        return
     end
-    table.insert(content, self:text(label, 12, "bold", nil, color))
-    return self:tappable(
-        CenterContainer:new{ dimen = Geom:new{ w = self.button_w - 2 * self.line_w, h = self:px(BUTTON_U) - 2 * self.line_w }, content },
-        callback, { bordersize = self.line_w, radius = self:px(6), background = primary and BLACK or WHITE })
+    local pad = k:px(Kit.G)
+    local lh = k:lineHeight("normal")
+    local lines = math.max(1, math.min(6, math.floor((h - 2 * pad) / lh)))
+    k:wrap(bb, Logic.shortTitle(self.book.title), "normal", x + pad,
+        y + math.floor((h - lines * lh) / 2) + k:px(Kit.SIZES.normal), w - 2 * pad, lines, "middle")
 end
 
-function Detail:statLine(width)
+-- Downloads, languages and size on one small line, each in its own slot.
+function Detail:paintStats(bb, x, base, w)
+    local k = self.kit
     local book = self.book
-    local row = HorizontalGroup:new{ align = "center",
-        self:icon("download", 9), HorizontalSpan:new{ width = self:px(2) },
-        self:text(Logic.countText(book.downloads), 9, "plain", nil, GREY),
-    }
+    local G, s = k:px(Kit.G), k:px(14)
+    k:icon(bb, "download", x, base - s + k:px(2), s)
+    local cx = x + s + k:px(4)
+    cx = cx + k:text(bb, Logic.countText(book.downloads), "small", cx, base) + G
     if #book.languages > 0 then
-        table.insert(row, HorizontalSpan:new{ width = self:px(8) })
-        table.insert(row, self:text(table.concat(book.languages, " ", 1, math.min(3, #book.languages)):upper(), 9, "bold", nil, GREY))
+        local langs = table.concat(book.languages, " ", 1, math.min(3, #book.languages)):upper()
+        cx = cx + k:text(bb, langs, "small", cx, base) + G
     end
     local path = self:path()
     local size = Logic.sizeText(book.size or (path and lfs.attributes(path, "size")))
-    if size then
-        table.insert(row, HorizontalSpan:new{ width = self:px(8) })
-        table.insert(row, self:text(size, 9, "plain", nil, GREY))
-    end
-    return row
-end
-
-function Detail:buildTop()
-    local book = self.book
-    local pad = self:px(PAD_U)
-    local cover_w, cover_h = self:px(104), self:px(156)
-    local text_w = self.width - 3 * pad - cover_w
-    local info = VerticalGroup:new{ align = "left",
-        self:box(Logic.shortTitle(book.title), 13, "serif_bold", text_w, 4),
-        VerticalSpan:new{ width = self:px(3) },
-        self:box(book.author, 10.5, "serif", text_w, 2),
-    }
-    if book.years then
-        table.insert(info, self:text(book.years, 9, "plain", text_w, GREY))
-    end
-    table.insert(info, VerticalSpan:new{ width = self:px(6) })
-    table.insert(info, self:statLine(text_w))
-    return HorizontalGroup:new{ align = "top",
-        HorizontalSpan:new{ width = pad },
-        self:cover(book, cover_w, cover_h),
-        HorizontalSpan:new{ width = pad },
-        info,
-    }
-end
-
-function Detail:buildMore()
-    local pad = self:px(PAD_U)
-    local inner_w = self.width - 2 * pad
-    local group = VerticalGroup:new{ align = "left" }
-    local toggle = HorizontalGroup:new{ align = "center",
-        self:icon(self.expanded and "up" or "down", 11), HorizontalSpan:new{ width = self:px(3) },
-        self:text("Details", 9.5, "plain", nil, GREY),
-    }
-    table.insert(group, HorizontalGroup:new{ HorizontalSpan:new{ width = pad },
-        self:tappable(toggle, function() self.expanded = not self.expanded self:refresh() end,
-            { pad_x = self:px(2), pad_y = self:px(4) }) })
-    if not self.expanded then return group end
-    local lines = {}
-    for _, subject in ipairs(self.book.subjects) do lines[#lines + 1] = "· " .. subject end
-    lines[#lines + 1] = "Project Gutenberg #" .. self.book.id
-    for _, line in ipairs(lines) do
-        table.insert(group, HorizontalGroup:new{ HorizontalSpan:new{ width = pad },
-            self:box(line, 9, "plain", inner_w, 1, "left", GREY) })
-    end
-    return group
+    if size and cx < x + w then k:text(bb, k:fit(size, "small", x + w - cx), "small", cx, base) end
 end
 
 function Detail:statusText()
-    if self.state == "waiting" then return "Waiting for Wi-Fi…  tap to cancel" end
+    if self.state == "waiting" then return "Waiting for Wi-Fi… tap to cancel" end
     if self.state == "downloading" then
-        local size = Logic.sizeText(self.bytes) or "0 KB"
-        return "Downloading… " .. size .. "  tap to cancel"
+        return "Downloading… " .. (Logic.sizeText(self.bytes) or "0 KB") .. " · tap to cancel"
     end
     return self.message
 end
 
-function Detail:buildActions()
-    local pad = self:px(PAD_U)
-    self.button_w = self.width - 2 * pad
-    local group = VerticalGroup:new{ align = "left" }
+function Detail:paintBody(bb, top)
+    local k = self.kit
+    local book = self.book
+    local G, W, H = k:px(Kit.G), self.dimen.w, self.dimen.h
+    local bh = k:px(Kit.BUTTON)
+    local y = top + G
+
+    local cw = math.floor(W * COVER_SHARE)
+    local ch = math.floor(cw * 1.5)
+    self:paintCover(bb, G, y, cw, ch)
+    local tx = 2 * G + cw
+    local tw = W - tx - G
+    local base = y + k:px(Kit.SIZES.subtitle)
+    local n = k:wrap(bb, Logic.shortTitle(book.title), "subtitle", tx, base, tw, 4)
+    base = base + (n - 1) * k:lineHeight("subtitle") + k:lineHeight("normal") + k:px(4)
+    n = k:wrap(bb, book.author or "", "normal", tx, base, tw, 2)
+    base = base + (n - 1) * k:lineHeight("normal")
+    if book.years then
+        base = base + k:lineHeight("small")
+        k:text(bb, k:fit(book.years, "small", tw), "small", tx, base)
+    end
+    self:paintStats(bb, tx, base + k:lineHeight("small") + G, tw)
+    y = y + ch + G
+
+    -- The bottom block: status line over the buttons.
+    local by = H - G - k:px(Kit.SHADOW) - bh
+    local status_base = by - G
+    local s = k:px(20)
+    local dbase = y + math.floor(bh / 2 + k:px(Kit.SIZES.normal * 0.35))
+    k:icon(bb, self.expanded and "chevron-up" or "chevron-down", G, dbase - s + k:px(3), s)
+    local dw = k:text(bb, "Details", "normal", G + s + k:px(6), dbase)
+    self:target({ x = 0, y = y, w = 2 * G + s + k:px(6) + dw, h = bh }, function()
+        self.expanded = not self.expanded
+        self:refresh()
+    end)
+    y = y + bh
+    if self.expanded then
+        local lines = {}
+        for _, subject in ipairs(book.subjects) do lines[#lines + 1] = "· " .. subject end
+        lines[#lines + 1] = "Project Gutenberg #" .. book.id
+        local lh = k:lineHeight("small")
+        local stop = status_base - k:lineHeight("small") - G
+        for _, line in ipairs(lines) do
+            if y + lh > stop then break end
+            y = y + lh
+            k:text(bb, k:fit(line, "small", W - 2 * G), "small", G, y)
+        end
+    end
+
     local status = self:statusText()
-    local status_h = self:lineHeight(9)
-    local status_widget = status and self:text(status, 9, "plain", self.button_w, GREY) or VerticalSpan:new{ width = status_h }
-    if self.state ~= "idle" then
-        status_widget = self:tappable(status_widget, function() self:cancel() end, { pad_y = self:px(2) })
+    if status then k:text(bb, k:fit(status, "small", W - 2 * G), "small", G, status_base) end
+    local busy = self.state ~= "idle"
+    if busy then
+        self:target({ x = 0, y = status_base - k:lineHeight("small"), w = W, h = k:lineHeight("small") + G },
+            function() self:cancel() end)
     end
-    table.insert(group, HorizontalGroup:new{ HorizontalSpan:new{ width = pad }, status_widget })
-    table.insert(group, VerticalSpan:new{ width = self:px(4) })
-    local row = HorizontalGroup:new{ HorizontalSpan:new{ width = pad } }
     local path = self:path()
-    if self.state ~= "idle" then
-        table.insert(row, self:button("Cancel", "close", function() self:cancel() end, false))
+    if busy then
+        self:target(k:button(bb, G, by, W - 2 * G, bh, "Cancel"), function() self:cancel() end)
     elseif path then
-        local remove_w = self:px(BUTTON_U)
-        self.button_w = self.width - 2 * pad - remove_w - self:px(6)
-        table.insert(row, self:button("Open", "open", function() self:openBook(path) end, true))
-        table.insert(row, HorizontalSpan:new{ width = self:px(6) })
-        table.insert(row, self:tappable(
-            CenterContainer:new{ dimen = Geom:new{ w = remove_w - 2 * self.line_w, h = self:px(BUTTON_U) - 2 * self.line_w }, self:icon("trash", 13) },
-            function() self:confirmRemove(path) end, { bordersize = self.line_w, radius = self:px(6) }))
+        local r = k:button(bb, G, by, W - 3 * G - bh, bh, "Open")
+        self:target(r, function() self:openBook(path) end)
+        self:target(k:iconButton(bb, W - G - bh, by, bh, bh, "trash"), function() self:confirmRemove(path) end)
     else
-        table.insert(row, self:button("Download", "download", function() self:download() end, true))
+        self:target(k:button(bb, G, by, W - 2 * G, bh, "Download", nil, true), function() self:download() end)
     end
-    table.insert(group, row)
-    table.insert(group, VerticalSpan:new{ width = self:px(10) })
-    return group
-end
-
-function Detail:rebuild()
-    self.hits = {}
-    local hh = self:px(HEADER_U)
-    local back = self:tappable(self:icon("back", 13), function() UIManager:close(self, "ui") end,
-        { pad_x = self:px(3), pad_y = self:px(3) })
-    local header = VerticalGroup:new{ align = "left",
-        LeftContainer:new{ dimen = Geom:new{ w = self.width, h = hh },
-            HorizontalGroup:new{ align = "center", HorizontalSpan:new{ width = self:px(PAD_U - 3) }, back } },
-        self:hline(),
-    }
-    local content = VerticalGroup:new{ align = "left", header,
-        VerticalSpan:new{ width = self:px(8) }, self:buildTop(),
-        VerticalSpan:new{ width = self:px(6) }, self:buildMore() }
-    local actions = self:buildActions()
-    self.status_rect = Geom:new{ x = 0, y = self.height - actions:getSize().h, w = self.width, h = self:lineHeight(9) + self:px(8) }
-    self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE,
-        dimen = Geom:new{ w = self.width, h = self.height },
-        OverlapGroup:new{ dimen = Geom:new{ w = self.width, h = self.height }, content,
-            BottomContainer:new{ dimen = Geom:new{ w = self.width, h = self.height }, actions } } }
-end
-
-function Detail:refresh()
-    self:rebuild()
-    UIManager:setDirty(self, "ui")
 end
 
 -- Actions -------------------------------------------------------------------------------------------------------------
@@ -231,7 +187,7 @@ function Detail:download()
         return
     end
     local path = dir .. "/" .. Store.freeName(dir, book)
-    self.target = path
+    self.target_path = path
     self.state, self.bytes, self.message = "waiting", 0, nil
     self:refresh()
     Net.whenConnected(function()
@@ -240,10 +196,7 @@ function Detail:download()
         self.job = Net.download(book.epub, path, function(bytes)
             self.bytes = bytes
             self.ticks = self.ticks + 1
-            if self.ticks % TICK_EVERY == 0 and not self.closed then
-                self:rebuild()
-                UIManager:setDirty(self, "ui", self.status_rect)
-            end
+            if self.ticks % TICK_EVERY == 0 and not self.closed then self:refresh() end
         end, function(ok, err)
             self.job = nil
             if self.closed then return end
@@ -289,9 +242,9 @@ end
 
 function Detail:cancel()
     if self.job then self.job.cancel() self.job = nil end
-    if self.target then
-        os.remove(self.target .. ".part")
-        os.remove(self.target .. ".err")
+    if self.target_path then
+        os.remove(self.target_path .. ".part")
+        os.remove(self.target_path .. ".err")
     end
     self.state, self.message = "idle", nil
     self:refresh()
@@ -313,7 +266,7 @@ end
 
 function Detail:openBook(path)
     local browser = self.browser
-    UIManager:close(self, "ui")
+    self:close()
     if browser then UIManager:close(browser, "ui") end
     local FileManager = require("apps/filemanager/filemanager")
     if FileManager.instance then
@@ -323,23 +276,22 @@ function Detail:openBook(path)
     end
 end
 
-function Detail:onSwipe(_, ges)
-    if ges.direction == "east" then UIManager:close(self, "ui") end
-    return true
-end
-
 function Detail:onCloseWidget()
-    self.closed = true
     if self.job then
         self.job.cancel()
         self.job = nil
-        if self.target then
-            os.remove(self.target .. ".part")
-            os.remove(self.target .. ".err")
+        if self.target_path then
+            os.remove(self.target_path .. ".part")
+            os.remove(self.target_path .. ".err")
         end
     end
     if self.cover_job then self.cover_job.cancel() self.cover_job = nil end
-    if self.browser and not self.browser.closed then self.browser:refresh() end
+    self.kit:freeImages()
+    Page.onCloseWidget(self)
+    local browser = self.browser
+    if browser and not browser.closed then
+        UIManager:nextTick(function() if not browser.closed then browser:refresh() end end)
+    end
 end
 
 return Detail
