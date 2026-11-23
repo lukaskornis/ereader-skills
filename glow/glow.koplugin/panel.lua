@@ -25,7 +25,8 @@ function Panel:init()
     self.ges_events = self.kit.Input.events(self.dimen)
     self.page = "main"
     self.vis = self.api.readVis()
-    self.api.watch(function() if not self.closed then UIManager:setDirty(self, "fast") end end)
+    -- While a control moves it repaints itself; a full refresh per light change would only slow it down.
+    self.api.watch(function() if not self.closed and not self:inputBusy() then UIManager:setDirty(self, "fast") end end)
     self.tile_w = (self.kit.W - 4 * G) / 3
 end
 

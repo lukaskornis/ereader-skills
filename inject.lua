@@ -122,7 +122,8 @@ if gesture == "tap" or gesture == "hold" then
     up()
 elseif gesture == "swipe" then
     local x1, y1, x2, y2, ms = n(7), n(8), n(9), n(10), n(11)
-    local steps = 10
+    -- One move per ~10 ms, like a real finger on the panel.
+    local steps = math.max(10, math.floor(ms / 10))
     down(x1, y1)
     for s = 1, steps do
         ffi.C.usleep(math.floor(ms * 1000 / steps))
