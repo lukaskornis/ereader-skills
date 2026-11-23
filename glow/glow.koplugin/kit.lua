@@ -269,8 +269,16 @@ local PAGE_AREA = 0.25
 local GAP = 16
 -- Anti-aliased text has grey pixels that A2 can't show; while a control moves they refresh properly this often.
 local GREY_S = 0.4
--- How long each waveform keeps its pixels busy on the panel (measured on the Aura One).
-local LIVE_MS = { a2 = 120, ui = 450, flash = 600 }
+-- How long each waveform keeps its pixels busy on the panel, with margin: the Aura One measured A2 119-190 ms,
+-- UI 261 ms, flash 261 ms blocking. A refresh sent over pixels still updating leaves black or white trails.
+local LIVE_MS = { a2 = 200, ui = 350, flash = 600 }
+-- The first refresh after the panel idles also powers it up (A2 measured 326 ms).
+local WAKE_MS, IDLE_MS = 150, 1000
+-- Smear map: every refresh adds to the 32 px cells it covers (A2 leaves more residue than UI); a cell over
+-- SMEAR_FLASH is flashed clean at the next rest point (lift, page switch), the rest stay unflashed.
+local CELL = 32
+local SMEAR = { a2 = 1, ui = 2, page = 10 }
+local SMEAR_FLASH = 48
 
 local function union(a, b)
     if not a then return b end
@@ -370,11 +378,15 @@ function Kit.Input:inputRefresh(h)
     -- A page change redraws most of the screen: strip by strip it crawls down like a scan line and the UI
     -- waveform leaves ghosts, so it gets one flashing refresh over everything that changed instead.
     if not moving and all and all.w * all.h > PAGE_AREA * bb:getWidth() * bb:getHeight() then
+        -- A page switch: one UI refresh of the changed area, no black flash, until old pages ghost through
+        -- (a cell smeared past the threshold); then that switch flashes instead.
         self.input_wait = nil
-        self:inputSend(all, "flash")
+        self:inputSmear(all, SMEAR.page)
+        self:inputSend(all, self:inputSmeared() and "flash" or "ui")
         return
     end
     for _, b in ipairs(boxes) do
+        if moving then self.input_moved = union(self.input_moved, b) end
         if not b.grey then
             self:inputSend(b, "a2")
         elseif moving then
@@ -397,6 +409,7 @@ function Kit.Input:inputSend(b, kind)
     if self.closed then return end
     local now = time.to_ms(time.now())
     local live, free = self.input_live or {}, nil
+    local idle = now - (self.input_live_end or 0) > IDLE_MS
     self.input_live = live
     for i = #live, 1, -1 do
         local l = live[i]
@@ -409,7 +422,13 @@ function Kit.Input:inputSend(b, kind)
     if free then
         local wait = self.input_wait or {}
         self.input_wait = wait
-        wait[kind] = union(wait[kind], b)
+        -- Flashes stay separate so cleaning far-apart cells never flashes the space between them.
+        if kind == "flash" then
+            wait.flash = wait.flash or {}
+            table.insert(wait.flash, b)
+        else
+            wait[kind] = union(wait[kind], b)
+        end
         if not self.input_wait_due then
             self.input_wait_due = function() self:inputFlush() end
             UIManager:scheduleIn((free - now) / 1000, self.input_wait_due)
@@ -418,20 +437,112 @@ function Kit.Input:inputSend(b, kind)
     end
     if kind == "a2" then
         Screen:refreshA2(b.x, b.y, b.w, b.h)
+        self:inputSmear(b, SMEAR.a2)
     elseif kind == "ui" then
         Screen:refreshUI(b.x, b.y, b.w, b.h)
+        self:inputSmear(b, SMEAR.ui)
     else
         Screen:refreshFlashUI(b.x, b.y, b.w, b.h)
+        self:inputSmear(b, nil)
     end
-    table.insert(live, { x = b.x, y = b.y, w = b.w, h = b.h, till = now + LIVE_MS[kind] })
+    local till = now + LIVE_MS[kind] + (idle and WAKE_MS or 0)
+    self.input_live_end = math.max(self.input_live_end or 0, till)
+    table.insert(live, { x = b.x, y = b.y, w = b.w, h = b.h, till = till })
 end
 
 function Kit.Input:inputFlush()
     local wait = self.input_wait
     self.input_wait, self.input_wait_due = nil, nil
     if not wait then return end
-    -- A waiting UI refresh covers the same pixels properly, so a waiting A2 inside it is dropped.
-    if wait.ui then self:inputSend(wait.a2 and union(wait.ui, wait.a2) or wait.ui, "ui") else self:inputSend(wait.a2, "a2") end
+    -- A waiting refresh of a cleaner waveform covers the same pixels properly, so dirtier ones inside it drop.
+    if wait.ui then
+        self:inputSend(wait.a2 and union(wait.ui, wait.a2) or wait.ui, "ui")
+    elseif wait.a2 then
+        self:inputSend(wait.a2, "a2")
+    end
+    for _, b in ipairs(wait.flash or {}) do self:inputSend(b, "flash") end
+end
+
+-- Adds weight to every cell b covers; nil resets them (flashed clean).
+function Kit.Input:inputSmear(b, weight)
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    local cols = math.ceil(sw / CELL)
+    if not self.input_smear then
+        self.input_smear = ffi.new("uint16_t[?]", cols * math.ceil(sh / CELL))
+    end
+    local map = self.input_smear
+    local c0, c1 = math.max(0, math.floor(b.x / CELL)), math.min(cols - 1, math.floor((b.x + b.w - 1) / CELL))
+    local r0, r1 = math.max(0, math.floor(b.y / CELL)), math.min(math.ceil(sh / CELL) - 1, math.floor((b.y + b.h - 1) / CELL))
+    for r = r0, r1 do
+        for c = c0, c1 do
+            local i = r * cols + c
+            map[i] = weight and math.min(65535, map[i] + weight) or 0
+        end
+    end
+end
+
+function Kit.Input:inputSmeared()
+    local map = self.input_smear
+    if not map then return false end
+    for i = 0, math.ceil(Screen:getWidth() / CELL) * math.ceil(Screen:getHeight() / CELL) - 1 do
+        if map[i] >= SMEAR_FLASH then return true end
+    end
+    return false
+end
+
+-- Once any cell is smeared past SMEAR_FLASH, flashes every cell past half of it, so its neighbours don't each
+-- flash on the following lifts. Cells merge as row runs downward into rects; rects close together flash as one.
+function Kit.Input:inputClean()
+    local map = self.input_smear
+    if not map then return end
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    local cols, rows = math.ceil(sw / CELL), math.ceil(sh / CELL)
+    if not self:inputSmeared() then return end
+    local min = SMEAR_FLASH / 2
+    local open, rects = {}, {}
+    for r = 0, rows - 1 do
+        local runs, c = {}, 0
+        while c < cols do
+            if map[r * cols + c] >= min then
+                local c0 = c
+                while c < cols and map[r * cols + c] >= min do c = c + 1 end
+                local key = c0 .. ":" .. c
+                local rect = open[key] or { x = c0 * CELL, y = r * CELL, w = (c - c0) * CELL, h = 0 }
+                rect.h = rect.h + CELL
+                runs[key] = rect
+            else
+                c = c + 1
+            end
+        end
+        for key, rect in pairs(open) do
+            if not runs[key] then table.insert(rects, rect) end
+        end
+        open = runs
+    end
+    for _, rect in pairs(open) do table.insert(rects, rect) end
+    -- Each flash costs a blocking ~0.26 s, so rects whose union wastes under half its area become one.
+    local merged = true
+    while merged do
+        merged = false
+        for i = 1, #rects do
+            for j = i + 1, #rects do
+                local a, b = rects[i], rects[j]
+                local u = union(a, b)
+                if u.w * u.h <= 2 * (a.w * a.h + b.w * b.h) then
+                    rects[i] = u
+                    table.remove(rects, j)
+                    merged = true
+                    break
+                end
+            end
+            if merged then break end
+        end
+    end
+    for _, rect in ipairs(rects) do
+        rect.w = math.min(rect.w, sw - rect.x)
+        rect.h = math.min(rect.h, sh - rect.y)
+        self:inputSend(rect, "flash")
+    end
 end
 
 function Kit.Input:inputGrey()
@@ -450,11 +561,16 @@ function Kit.Input:inputStep(id, n)
     self:inputRefresh(h)
 end
 
+-- At lift everything the movement drove with A2 gets one UI pass (A2 leaves trails), then smeared cells a flash.
 function Kit.Input:inputStop()
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
     self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
+    local moved = self.input_moved
+    self.input_moved = nil
+    if moved then self.input_grey = union(self.input_grey, moved) end
     self:inputGrey()
+    if moved then self:inputClean() end
 end
 
 function Kit.Input:onTouch(_, ges)
