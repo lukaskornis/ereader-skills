@@ -269,6 +269,8 @@ local PAGE_AREA = 0.25
 local GAP = 16
 -- Anti-aliased text has grey pixels that A2 can't show; while a control moves they refresh properly this often.
 local GREY_S = 0.4
+-- How long each waveform keeps its pixels busy on the panel (measured on the Aura One).
+local LIVE_MS = { a2 = 120, ui = 450, flash = 600 }
 
 local function union(a, b)
     if not a then return b end
@@ -368,42 +370,75 @@ function Kit.Input:inputRefresh(h)
     -- A page change redraws most of the screen: strip by strip it crawls down like a scan line and the UI
     -- waveform leaves ghosts, so it gets one flashing refresh over everything that changed instead.
     if not moving and all and all.w * all.h > PAGE_AREA * bb:getWidth() * bb:getHeight() then
-        Screen:refreshFlashUI(all.x, all.y, all.w, all.h)
-        self.input_last = all
+        self.input_wait = nil
+        self:inputSend(all, "flash")
         return
     end
-    -- Everything this frame refreshes; the next frame waits before refreshing over any of it.
-    local frame
     for _, b in ipairs(boxes) do
-        local x, y, w, h, grey = b.x, b.y, b.w, b.h, b.grey
-        -- A refresh over pixels still mid-update can leave them blank (slow drags hit the same spot each
-        -- frame), so an overlapping one waits for the last to finish; pan events coalesce meanwhile.
-        local last = self.input_last
-        if last and x < last.x + last.w and last.x < x + w and y < last.y + last.h and last.y < y + h then
-            Screen:refreshWaitForLast()
-        end
-        frame = union(frame, { x = x, y = y, w = w, h = h })
-        if not grey then
-            Screen:refreshA2(x, y, w, h)
+        if not b.grey then
+            self:inputSend(b, "a2")
         elseif moving then
-            Screen:refreshA2(x, y, w, h)
-            self.input_grey = union(self.input_grey, { x = x, y = y, w = w, h = h })
+            self:inputSend(b, "a2")
+            self.input_grey = union(self.input_grey, b)
             if not self.input_grey_due then
                 self.input_grey_due = function() self:inputGrey() end
                 UIManager:scheduleIn(GREY_S, self.input_grey_due)
             end
         else
-            Screen:refreshUI(x, y, w, h)
+            self:inputSend(b, "ui")
         end
     end
-    self.input_last = frame or self.input_last
+end
+
+-- A refresh over pixels still mid-update can leave them blank, so a box that overlaps a live refresh is not
+-- sent; it joins input_wait and goes out the moment that refresh ends. The screen already holds the newest
+-- pixels by then, so frames in between are skipped, never queued, and input is never blocked.
+function Kit.Input:inputSend(b, kind)
+    if self.closed then return end
+    local now = time.to_ms(time.now())
+    local live, free = self.input_live or {}, nil
+    self.input_live = live
+    for i = #live, 1, -1 do
+        local l = live[i]
+        if l.till <= now then
+            table.remove(live, i)
+        elseif b.x < l.x + l.w and l.x < b.x + b.w and b.y < l.y + l.h and l.y < b.y + b.h then
+            free = math.max(free or 0, l.till)
+        end
+    end
+    if free then
+        local wait = self.input_wait or {}
+        self.input_wait = wait
+        wait[kind] = union(wait[kind], b)
+        if not self.input_wait_due then
+            self.input_wait_due = function() self:inputFlush() end
+            UIManager:scheduleIn((free - now) / 1000, self.input_wait_due)
+        end
+        return
+    end
+    if kind == "a2" then
+        Screen:refreshA2(b.x, b.y, b.w, b.h)
+    elseif kind == "ui" then
+        Screen:refreshUI(b.x, b.y, b.w, b.h)
+    else
+        Screen:refreshFlashUI(b.x, b.y, b.w, b.h)
+    end
+    table.insert(live, { x = b.x, y = b.y, w = b.w, h = b.h, till = now + LIVE_MS[kind] })
+end
+
+function Kit.Input:inputFlush()
+    local wait = self.input_wait
+    self.input_wait, self.input_wait_due = nil, nil
+    if not wait then return end
+    -- A waiting UI refresh covers the same pixels properly, so a waiting A2 inside it is dropped.
+    if wait.ui then self:inputSend(wait.a2 and union(wait.ui, wait.a2) or wait.ui, "ui") else self:inputSend(wait.a2, "a2") end
 end
 
 function Kit.Input:inputGrey()
     if self.input_grey_due then UIManager:unschedule(self.input_grey_due) end
     local r = self.input_grey
     self.input_grey, self.input_grey_due = nil, nil
-    if r and not self.closed then Screen:refreshUI(r.x, r.y, r.w, r.h) end
+    if r then self:inputSend(r, "ui") end
 end
 
 function Kit.Input:inputBusy() return self.input_drag ~= nil or self.input_repeat ~= nil end

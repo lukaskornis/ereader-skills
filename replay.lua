@@ -78,10 +78,10 @@ end
 function Replay.count()
     local time = require("ui/time")
     local S = require("device").screen
-    local real = { a2 = S.refreshA2, ui = S.refreshUI, wait = S.refreshWaitForLast }
+    local real = { a2 = S.refreshA2, ui = S.refreshUI, flash = S.refreshFlashUI, wait = S.refreshWaitForLast }
     local top = UIManager._window_stack[#UIManager._window_stack].widget
     local own_refresh = rawget(top, "inputRefresh")
-    local n = { frames = 0, a2 = 0, ui = 0, overA2 = 0, overUI = 0, waits = 0, waitms = 0 }
+    local n = { frames = 0, a2 = 0, ui = 0, flash = 0, overA2 = 0, overUI = 0, waits = 0, waitms = 0 }
     local live = {}
     local function note(kind, x, y, w, h)
         local now = time.to_ms(time.now())
@@ -99,6 +99,7 @@ function Replay.count()
     end
     S.refreshA2 = function(s, x, y, w, h) note("a2", x, y, w, h); return real.a2(s, x, y, w, h) end
     S.refreshUI = function(s, x, y, w, h) note("ui", x, y, w, h); return real.ui(s, x, y, w, h) end
+    S.refreshFlashUI = function(s, x, y, w, h) note("ui", x, y, w, h); n.flash = n.flash + 1; return real.flash(s, x, y, w, h) end
     S.refreshWaitForLast = function(s)
         local t = time.now()
         real.wait(s)
@@ -109,10 +110,10 @@ function Replay.count()
         top.inputRefresh = function(...) n.frames = n.frames + 1; return f(...) end
     end
     return function()
-        S.refreshA2, S.refreshUI, S.refreshWaitForLast = real.a2, real.ui, real.wait
+        S.refreshA2, S.refreshUI, S.refreshFlashUI, S.refreshWaitForLast = real.a2, real.ui, real.flash, real.wait
         top.inputRefresh = own_refresh
-        return string.format("frames %d, a2 %d, ui %d, over live a2 %d, over live ui %d, waits %d avg %.0f ms",
-            n.frames, n.a2, n.ui, n.overA2, n.overUI, n.waits, n.waitms / math.max(1, n.waits))
+        return string.format("frames %d, a2 %d, ui %d (flash %d), over live a2 %d, over live ui %d, waits %d avg %.0f ms",
+            n.frames, n.a2, n.ui, n.flash, n.overA2, n.overUI, n.waits, n.waitms / math.max(1, n.waits))
     end
 end
 
