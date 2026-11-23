@@ -11,6 +11,8 @@ local LAYOUTS = {
     letters = { { "1234567890" }, { "qwertyuiop" }, { "asdfghjkl" }, { SHIFT, "zxcvbnm", BACK }, { LAYER, SPACE, ENTER } },
     symbols = { { "1234567890" }, { "@#&*()-_=+" }, { "!?:;'\"/.," }, { "%$<>[]{}", { kind = "back", w = 2 } },
         { LAYER, SPACE, ENTER } },
+    -- Capitals and backspace only, for puzzles (Crossword).
+    puzzle = { { "QWERTYUIOP" }, { "ASDFGHJKL" }, { "ZXCVBNM", { kind = "back", w = 2 } } },
 }
 
 local function chars(s)
@@ -43,11 +45,11 @@ for name, layout in pairs(LAYOUTS) do
 end
 Keys.ROW_UNITS = 10
 
-function Keys.new(text)
+function Keys.new(text, layer)
     local self = setmetatable({}, Keys)
     self.chars = chars(text)
     self.cursor = #self.chars
-    self.layer = "letters"
+    self.layer = layer or "letters"
     self.shift = "off" -- off, once (next letter only) or lock
     return self
 end

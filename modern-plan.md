@@ -47,7 +47,9 @@ Binding: `ui-style.md` (rulebook), Glow panel as the reference look (`glow/glow.
    and the Shelf search's results list is KOReader's stock Menu. Multi-line input needs a field that wraps.
 8. DONE: Sudoku app (`sudoku/`: seeded unique-solution generator graded by technique, golden tape, notes, undo,
    conflicts, saved game, menu foldout, Shelf tile; kit got sudoku, eraser, arrow-back-up, dots-vertical icons).
-9. Crossword app (same; needs keyboard; word list/clue source offline).
+9. DONE: Crossword app (`crossword/`: ipuz parser, 9 original bundled minis/midis plus the player's own .ipuz in
+   `<data dir>/crosswords`, clue bar, kit letter keys, check/reveal/undo, per-puzzle progress, Shelf tile; kit got the
+   `puzzle` key layout, `Keyboard:onKey` hook and the crossword icon).
 Use opus subagents for per-app migrations, one at a time (emu is one shared instance; parallel runs clash).
 
 ## Emu notes

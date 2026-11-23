@@ -86,7 +86,17 @@ function Keyboard:paintField(bb, x, y, w, h)
     end, function() keys:clear() end)
 end
 
+-- A key tap (hold = true for a long press). Another page drawing these keys (Crossword) gives its own.
+function Keyboard:onKey(key, hold)
+    local keys = self.keys
+    local result
+    if hold then result = keys:hold(key) else result = keys:press(key) end
+    if result == "enter" then self:submit() end
+end
+
 -- Keys fill the space under the field up to a comfortable height and sit at the bottom, under the thumbs.
+-- Another page can draw them too: Keyboard.paintKeys(page, bb, top) with page.keys, page:onKey and
+-- page.paintKey = Keyboard.paintKey.
 function Keyboard:paintKeys(bb, top)
     local k, keys = self.kit, self.keys
     local G, shadow, gap = k:px(Kit.G), k:px(Kit.SHADOW), k:px(Kit.SHADOW)
@@ -102,11 +112,7 @@ function Keyboard:paintKeys(bb, top)
             local w = math.floor((key.at + key.w) * unit + 0.5) - gap - (x - G)
             self:paintKey(bb, key, x, y, w, key_h)
             local hit = { x = x - math.floor(gap / 2), y = y - math.floor(gap / 2), w = w + gap, h = pitch }
-            self:target(hit, function()
-                if keys:press(key) == "enter" then self:submit() end
-            end, function()
-                if keys:hold(key) == "enter" then self:submit() end
-            end)
+            self:target(hit, function() self:onKey(key, false) end, function() self:onKey(key, true) end)
         end
         y = y + pitch
     end

@@ -24,6 +24,8 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   refreshes each changed key label separately, nothing else.
 - `paper/keys.lua`: the keyboard's layouts and editing state (UTF-8 characters, cursor, layer, shift), no KOReader
   requires; `luajit paperkit/keys_logic_test.lua`.
+  `Keys.new(text, "puzzle")` is capitals plus backspace only. Another page can draw the keys: set `page.keys`,
+  `page.paintKey = Keyboard.paintKey` and `page:onKey(key, hold)`, then `Keyboard.paintKeys(page, bb, top)` (Crossword).
 - `paper/clock.lua`: whether the device time can be trusted (year guard, then `Clock.check()`, one HEAD comparing
   with bookdrop.cc's `Date`, which Shelf runs once Wi-Fi is up). The top bar hides the clock while it can't be.
 - `paper/icons/`: Tabler icons, unprefixed names. `Kit.new(dir)` looks in an app's own folder first, then here.
