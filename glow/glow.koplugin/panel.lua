@@ -122,10 +122,12 @@ function Panel:paintMain(bb)
         local mx = px0 + math.floor((pw - mw) * s.w / 100)
         bb:paintRect(mx - line, py - k:px(4), mw + 2 * line, ph + k:px(8), k.WHITE)
         bb:paintRect(mx, py - k:px(4) + line, mw, ph + k:px(8) - 2 * line, k.BLACK)
-        for i, name in ipairs(s.stop_names) do
-            local f = (i - 1) / (n - 1)
-            local anchor = i == 1 and "start" or (i == n and "end" or "middle")
-            k:text(bb, name:sub(1, 1), "small", px0 + math.floor(pw * f), py + ph + k:px(18), anchor)
+        -- Cold, daylight and warm under the bar's ends and middle.
+        local ic = k:px(20)
+        for i, name in ipairs{ "snowflake", "sun", "flame" } do
+            local cx = px0 + math.floor(pw * (i - 1) / 2)
+            local x = i == 1 and px0 or (i == 3 and px0 + pw - ic or cx - math.floor(ic / 2))
+            k:icon(bb, name, x, py + ph + k:px(5), ic)
         end
     end)
     -- Switches.
