@@ -53,7 +53,8 @@ end
 function Panel:stepRow(bb, id, x, y, value, max, on_set, paint_bar)
     local k = self.kit
     local bar_x = x + STEP + G
-    local bar_w = k.W - G - STEP - G - VALUE_W - bar_x
+    -- A bar with its own painter shows no number, so it takes the number's room.
+    local bar_w = k.W - G - STEP - G - bar_x - (paint_bar and 0 or VALUE_W)
     local minus = k:stepButton(bb, k:px(x), k:px(y), -1)
     local plus = k:stepButton(bb, k:px(k.W - G - STEP), k:px(y), 1)
     if paint_bar then paint_bar(bar_x, bar_w) else k:bar(bb, k:px(bar_x), k:px(y), k:px(bar_w), value / max, 10) end
