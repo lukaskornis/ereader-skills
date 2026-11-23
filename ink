@@ -434,12 +434,28 @@ def cmd_reload(dev, args):
         die("reload needs a plugin NAME and an optional local plugin DIR to push first")
     name = args[0]
     if len(args) == 2:
+        # The folder on the device is always NAME.koplugin, whatever the local DIR is called (a scratch copy
+        # once went to the wrong folder unnoticed), and every file is checked by md5 after the push.
         src = os.path.abspath(args[1].rstrip("/"))
-        folder = os.path.basename(src)
-        tar = subprocess.run(["tar", "cf", "-", "-C", os.path.dirname(src), folder],
+        folder = shlex.quote(f"{dev.paths['koreader']}/plugins/{name}.koplugin")
+        wanted = {}
+        for root, _, names in os.walk(src):
+            for n in names:
+                if n != ".DS_Store":
+                    path = os.path.join(root, n)
+                    with open(path, "rb") as f:
+                        wanted["./" + os.path.relpath(path, src)] = hashlib.md5(f.read()).hexdigest()
+        tar = subprocess.run(["tar", "cf", "-", "--exclude", ".DS_Store", "-C", src, "."],
                              capture_output=True, env={**os.environ, "COPYFILE_DISABLE": "1"})
-        plugins = f"{dev.paths['koreader']}/plugins"
-        dev.run(f"cd {plugins} && rm -rf {shlex.quote(folder)} && tar xf -", stdin=tar.stdout, binary=True)
+        out = dev.run(f"rm -rf {folder} && mkdir -p {folder} && cd {folder} && tar xf - && "
+                      "find . -type f | while read f; do md5sum \"$f\"; done", stdin=tar.stdout, binary=True).stdout
+        have = {}
+        for line in out.decode().splitlines():
+            digest, _, rel = line.partition("  ")
+            have[rel] = digest
+        if have != wanted:
+            bad = sorted(set(wanted.items()) ^ set(have.items()))
+            die(f"push to {name}.koplugin did not match: {bad[:5]}")
     with open(os.path.join(HERE, "reload.lua")) as f:
         code = f"local NAME = {json.dumps(name)}\n" + f.read()
     out = eval_lua(dev, code, settle=0.6)
@@ -790,9 +806,10 @@ def cmd_sh(dev, args):
     r = dev.run(led_kick("L") + " ".join(args), stdin=stdin, binary=True, check=False)
     lines = r.stdout.rstrip(b"\n").split(b"\n")
     # An agent reads this output; one stray cat of a source file would flood its context. Pipes
-    # (| grep, | tar) and binary output pass whole, and the full text is kept so nothing is lost.
+    # (| grep, | tar), redirects to a file and binary output pass whole, and the full text is kept so nothing is lost.
     if (os.environ.get("CLAUDECODE") and not os.environ.get("INK_ALL") and len(lines) > SH_LINES
-            and not stat.S_ISFIFO(os.fstat(1).st_mode) and b"\0" not in r.stdout):
+            and not stat.S_ISFIFO(os.fstat(1).st_mode) and not stat.S_ISREG(os.fstat(1).st_mode)
+            and b"\0" not in r.stdout):
         with open(SH_FULL, "wb") as f:
             f.write(r.stdout)
         r.stdout = b"\n".join(lines[:SH_LINES]) + (f"\n[ink: {len(lines) - SH_LINES} more lines in {SH_FULL}; "
