@@ -11,7 +11,6 @@ screen_width / 300 px. Kobo and Kindle are both 3:4, so the same numbers fit bot
 local Blitbuffer = require("ffi/blitbuffer")
 local BookList = require("ui/widget/booklist")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
-local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
 local DocSettings = require("docsettings")
@@ -29,7 +28,11 @@ local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local NetworkMgr = require("ui/network/manager")
 local OverlapGroup = require("ui/widget/overlapgroup")
+local ReadCollection = require("readcollection")
+local ReadHistory = require("readhistory")
+local ffiUtil = require("ffi/util")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
+local lfs = require("libs/libkoreader-lfs")
 local ProgressWidget = require("ui/widget/progresswidget")
 local RenderImage = require("ui/renderimage")
 local RightContainer = require("ui/widget/container/rightcontainer")
@@ -169,7 +172,8 @@ function ShelfWidget:icon(name, units)
     }
 end
 
-function ShelfWidget:reload()
+function ShelfWidget:reload(keep_held)
+    if not keep_held then self.held = nil end
     for path, bb in pairs(self.covers) do
         if not bb then self.covers[path] = nil end
     end
@@ -200,7 +204,7 @@ function ShelfWidget:tappable(widget, callback, opts)
         color = BLACK,
         widget,
     }
-    table.insert(self.hits, { frame = frame, callback = callback, book = opts.book })
+    table.insert(self.hits, { frame = frame, callback = callback, book = opts.book, cover = opts.cover })
     return frame
 end
 
@@ -215,7 +219,7 @@ function ShelfWidget:kitArea(w, h, paint, inert)
     end, hold = function(ges)
         for _, t in ipairs(area.rects) do
             if t.book and Kit.hit(t.r, ges.pos.x, ges.pos.y) then
-                self:showBookMenu(t.book)
+                self:holdBook(t.book, t.r)
                 return true
             end
         end
@@ -443,6 +447,17 @@ function ShelfWidget:coverImage(book, w, h, label_units)
     return CenterContainer:new{ dimen = Geom:new{ w = w, h = h }, image }
 end
 
+-- The cover in a frame of its own, so a hold can find where it was painted and put the book's actions on it.
+function ShelfWidget:coverFrame(book, w, h, label_units)
+    return FrameContainer:new{ padding = 0, bordersize = 0, self:coverImage(book, w, h, label_units) }
+end
+
+function ShelfWidget:bookAt(path)
+    for _, b in ipairs(self.books) do
+        if b.path == path then return b end
+    end
+end
+
 function ShelfWidget:bar(width, height, percent)
     return ProgressWidget:new{
         width = width, height = height, percentage = percent or 0,
@@ -553,15 +568,16 @@ function ShelfWidget:buildHero()
         VerticalSpan:new{ width = self:px(4) },
         TextWidget:new{ text = status, face = self:face(11) },
     }
+    local cover = self:coverFrame(book, cover_w, cover_h, 12)
     local row = HorizontalGroup:new{ align = "center",
         HorizontalSpan:new{ width = pad_h },
-        self:coverImage(book, cover_w, cover_h, 12),
+        cover,
         HorizontalSpan:new{ width = gap },
         info,
     }
     return self:tappable(
         VerticalGroup:new{ VerticalSpan:new{ width = pad_v }, row, VerticalSpan:new{ width = pad_v } },
-        function() self:openBook(book) end, { book = book })
+        function() self:openBook(book) end, { book = book, cover = cover })
 end
 
 -- Grid of 2:3 covers; as many rows as fit, at least min_rows (covers shrink, centred, when the screen is short).
@@ -594,13 +610,14 @@ function ShelfWidget:buildGrid(body_h, cols, gap_h, gap_v, top_gap, label_units,
             if percent and percent > 0 and not finished then
                 under = self:bar(cover_w, line_h, percent)
             end
+            local cover = self:coverFrame(book, cover_w, cover_h, label_units)
             local cell = VerticalGroup:new{ align = "left",
-                self:coverImage(book, cover_w, cover_h, label_units),
+                cover,
                 VerticalSpan:new{ width = line_gap },
                 under,
             }
             if c > 1 then table.insert(row, HorizontalSpan:new{ width = gap_h }) end
-            table.insert(row, self:tappable(cell, function() self:openBook(book) end, { book = book }))
+            table.insert(row, self:tappable(cell, function() self:openBook(book) end, { book = book, cover = cover }))
         end
         if #row == 1 then break end
         if r > 0 then table.insert(grid, VerticalSpan:new{ width = gap_v }) end
@@ -689,7 +706,8 @@ function ShelfWidget:buildFolders(body_h)
             k:text(bb, k:fit(name, "subtitle", self.width - G - meta_w - nx), "subtitle", nx, ry + base_off)
             bb:paintRect(G, ry + row_h - k.line, self.width - 2 * G, k.line, BLACK)
             local path = e.path
-            list[#list + 1] = { r = { x = 0, y = ry, w = self.width, h = row_h }, tap = e.dir
+            list[#list + 1] = { r = { x = 0, y = ry, w = self.width, h = row_h },
+                book = not e.dir and (self:bookAt(path) or { path = path, title = name }) or nil, tap = e.dir
                 and function() self:openFolder(path) end
                 or function() self:openBook({ path = path }) end }
         end
@@ -698,7 +716,7 @@ function ShelfWidget:buildFolders(body_h)
 end
 
 -- Search results: one row per book (title over author, progress at the right), a page at a time; tap opens, hold
--- shows the book menu. Back or a swipe east from the first page returns to the library.
+-- shows the book actions. Back or a swipe east from the first page returns to the library.
 function ShelfWidget:buildResults(body_h)
     local k = self.kit
     local G, row_h = k:px(Kit.G), k:px(48)
@@ -938,6 +956,7 @@ function ShelfWidget:rebuild()
 end
 
 function ShelfWidget:refresh()
+    self.held = nil
     self:rebuild()
     UIManager:setDirty(self, "ui")
 end
@@ -960,6 +979,7 @@ function ShelfWidget:setSort(mode)
 end
 
 function ShelfWidget:onTap(_, ges)
+    if self.held then return self:tapHeld(ges) end
     for _, hit in ipairs(self.hits) do
         local d = hit.frame.dimen
         if d and d.x and ges.pos:intersectWith(d) then
@@ -979,7 +999,8 @@ function ShelfWidget:onHold(_, ges)
     for _, hit in ipairs(self.hits) do
         local d = hit.frame.dimen
         if hit.book and d and d.x and ges.pos:intersectWith(d) then
-            self:showBookMenu(hit.book)
+            local cover = hit.cover and hit.cover.dimen
+            self:holdBook(hit.book, cover or d, cover ~= nil)
             return true
         end
         if hit.hold and d and d.x and ges.pos:intersectWith(d) and hit.hold(ges) then return true end
@@ -987,51 +1008,197 @@ function ShelfWidget:onHold(_, ges)
     return true
 end
 
-function ShelfWidget:showBookMenu(book)
-    local dialog
-    local function done()
-        UIManager:close(dialog)
-        self:reload()
-        UIManager:setDirty(self, "ui")
+function ShelfWidget:paintTo(bb, x, y)
+    InputContainer.paintTo(self, bb, x, y)
+    if self.held then self:paintHeld(bb) end
+end
+
+-- A hold puts the book's actions on the book itself (ui-style: row actions inline, confirm in place): a cover gets a
+-- 2 x 3 grid of icon buttons over it, a row (names, search, folders, strip, Send card) icon buttons at its right.
+-- Delete and reset ask in the same squares. Any tap elsewhere puts the book back. Only that rect refreshes.
+function ShelfWidget:holdBook(book, rect, on_cover)
+    if self.held then self:dropHeld() end
+    self.held = { book = book, on_cover = on_cover,
+        rect = { x = rect.x, y = rect.y, w = rect.w, h = rect.h }, targets = {} }
+    UIManager:setDirty(self, "fast", Geom:new{ x = self.held.rect.x, y = self.held.rect.y, w = self.held.rect.w, h = self.held.rect.h })
+end
+
+function ShelfWidget:dropHeld()
+    local held = self.held
+    if not held then return end
+    self.held = nil
+    UIManager:setDirty(self, "ui", Geom:new{ x = held.rect.x, y = held.rect.y, w = held.rect.w, h = held.rect.h })
+end
+
+-- Repaints the held book's rect after a change that keeps the actions up (finished, confirm).
+function ShelfWidget:repaintHeld(mode)
+    UIManager:setDirty(self, mode or "fast", Geom:new{ x = self.held.rect.x, y = self.held.rect.y, w = self.held.rect.w, h = self.held.rect.h })
+end
+
+function ShelfWidget:tapHeld(ges)
+    local x, y = ges.pos.x, ges.pos.y
+    for _, t in ipairs(self.held.targets) do
+        if Kit.hit(t.r, x, y) then
+            t.tap()
+            return true
+        end
     end
+    if not Kit.hit(self.held.rect, x, y) then self:dropHeld() end
+    return true
+end
+
+function ShelfWidget:heldActions()
+    local held = self.held
+    local book = held.book
     local _, finished = Library.progress(book.path)
-    local reset = filemanagerutil.genResetSettingsButton(book.path, done)
-    reset.text = "Reset progress"
-    local info = filemanagerutil.genBookInformationButton(book.path, nil, function() UIManager:close(dialog) end)
-    info.text = "Book info"
-    dialog = ButtonDialog:new{
-        title = book.title,
-        title_align = "center",
-        buttons = {
-            { { text = "Open", callback = function() UIManager:close(dialog) self:openBook(book) end } },
-            { {
-                text = finished and "Mark as unread" or "Mark as read",
-                callback = function()
-                    local status = finished and "reading" or "complete"
-                    local settings = DocSettings:open(book.path)
-                    local summary = settings:readSetting("summary") or {}
-                    summary.status = status
-                    filemanagerutil.saveSummary(settings, summary)
-                    BookList.setBookInfoCacheProperty(book.path, "status", status)
-                    done()
-                end,
-            } },
-            { reset },
-            { info },
-            { { text = "Send to…", callback = function() UIManager:close(dialog) self:askSendTo(book) end } },
-            { {
-                text = "Delete",
-                callback = function()
-                    UIManager:close(dialog)
-                    self.ui:showDeleteFileDialog(book.path, function()
-                        self:reload()
-                        UIManager:setDirty(self, "ui")
-                    end)
-                end,
-            } },
-        },
+    local opened = BookList.hasBookBeenOpened(ffiUtil.realpath(book.path) or book.path)
+    local function after(fn) return function() self:dropHeld() fn() end end
+    local function ask(what) return function() held.confirm = what self:repaintHeld() end end
+    return {
+        { icon = "info-circle", tap = after(function() self:showInfo(book) end) },
+        { icon = "send", tap = after(function() self:askSendTo(book) end) },
+        { icon = "check", on = finished, tap = function() self:setFinished(book, not finished) end },
+        { icon = "restore", disabled = not opened, confirm = "reset", tap = opened and ask("reset") or nil },
+        { icon = "trash", confirm = "delete", tap = ask("delete") },
+        { icon = "x", cover_only = true, tap = function() self:dropHeld() end },
     }
-    UIManager:show(dialog)
+end
+
+local CONFIRM = {
+    delete = { word = "Delete?", label = "Delete", icon = "trash" },
+    reset = { word = "Reset?", label = "Reset", icon = "restore" },
+}
+
+function ShelfWidget:paintHeld(bb)
+    local held = self.held
+    local k = self.kit
+    local targets = {}
+    held.targets = targets
+    local function add(r, tap) if tap then targets[#targets + 1] = { r = r, tap = tap } end end
+    local actions = self:heldActions()
+    local confirm = held.confirm and CONFIRM[held.confirm]
+    local function doConfirm()
+        local what = held.confirm
+        self.held = nil
+        if what == "delete" then self:deleteBook(held.book) else self:resetBook(held.book) end
+    end
+    local keep = function() held.confirm = nil self:repaintHeld() end
+    local r = held.rect
+    if held.on_cover then
+        -- Two columns, three rows of cells; each whole cell is the hit area, its square at most the touch size.
+        k:box(bb, r.x, r.y, r.w, r.h)
+        local cw, ch = math.floor(r.w / 2), math.floor(r.h / 3)
+        local side = math.min(k:px(Kit.TOUCH), cw - k:px(6), ch - k:px(6))
+        if confirm then
+            k:text(bb, k:fit(confirm.word, "subtitle", r.w - 2 * k.line), "subtitle", r.x + math.floor(r.w / 2),
+                r.y + math.floor(ch / 2 + k:px(Kit.SIZES.subtitle * 0.35)), "middle")
+        end
+        for i, a in ipairs(actions) do
+            local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+            local cell = { x = r.x + col * cw, y = r.y + row * ch, w = col == 0 and cw or r.w - cw,
+                h = row < 2 and ch or r.h - 2 * ch }
+            local sx, sy = cell.x + math.floor((cell.w - side) / 2), cell.y + math.floor((cell.h - side) / 2)
+            if not confirm then
+                k:iconButton(bb, sx, sy, side, side, a.icon, a.on, a.disabled)
+                add(cell, a.tap)
+            elseif a.confirm == held.confirm then
+                k:iconButton(bb, sx, sy, side, side, a.icon, true)
+                add(cell, doConfirm)
+            elseif a.icon == "x" then
+                k:iconButton(bb, sx, sy, side, side, "x")
+                add(cell, keep)
+            end
+        end
+        return
+    end
+    -- A row: squares from the right edge leftwards (trash rightmost); confirm = the action word and x.
+    local G = k:px(Kit.G)
+    local side = math.min(k:px(Kit.TOUCH), r.h - k.line)
+    local by = r.y + math.floor((r.h - k.line - side) / 2)
+    -- Rows that reach near the screen's edge (names stop short of it) take the actions to the edge; a card keeps its border.
+    local edge = r.x + r.w >= self.width - 2 * G and self.width or r.x + r.w - k.line
+    local right = edge - G
+    local left
+    if confirm then
+        local dw = k:textWidth(confirm.label, "subtitle") + k:px(26) + 2 * G
+        left = right - side - G - dw
+        bb:paintRect(left - G, r.y, edge - left + G, r.h - k.line, WHITE)
+        add(k:iconButton(bb, right - side, by, side, side, "x"), keep)
+        add(k:accent(bb, left, by, dw, side, confirm.label, { icon = confirm.icon }), doConfirm)
+        return
+    end
+    local row = {}
+    for _, a in ipairs(actions) do
+        if not a.cover_only then row[#row + 1] = a end
+    end
+    left = right - #row * side - (#row - 1) * G
+    bb:paintRect(left - G, r.y, edge - left + G, r.h - k.line, WHITE)
+    for i, a in ipairs(row) do
+        add(k:iconButton(bb, left + (i - 1) * (side + G), by, side, side, a.icon, a.on, a.disabled), a.tap)
+    end
+end
+
+-- Same as the file manager's Mark as read / unread; the actions stay up, so the check flips in place.
+function ShelfWidget:setFinished(book, finished)
+    local status = finished and "complete" or "reading"
+    local settings = DocSettings:open(book.path)
+    local summary = settings:readSetting("summary") or {}
+    summary.status = status
+    filemanagerutil.saveSummary(settings, summary)
+    BookList.setBookInfoCacheProperty(book.path, "status", status)
+    local held = self.held
+    self:reload(true)
+    self.held = held
+    -- The rect covers the cover only; the progress line under it changes too.
+    UIManager:setDirty(self, "ui", Geom:new{ x = held.rect.x, y = held.rect.y, w = held.rect.w,
+        h = held.rect.h + self:px(6) })
+end
+
+-- The file manager's reset without its dialog: only the reading settings go (position, highlights, status); a
+-- custom cover or metadata stays.
+function ShelfWidget:resetBook(book)
+    local file = ffiUtil.realpath(book.path) or book.path
+    DocSettings:open(file):purge(nil, { doc_settings = true })
+    BookList.setBookInfoCacheProperty(file, "been_opened", false)
+    ReadHistory:fileSettingsPurged(file)
+    self:reload()
+    UIManager:setDirty(self, "ui")
+end
+
+-- The file manager's deleteFile without its dialog: the file, its .sdr, history and collections entries.
+function ShelfWidget:deleteBook(book)
+    local file = ffiUtil.realpath(book.path) or book.path
+    if not os.remove(file) then
+        Toast.show("Could not delete " .. (book.title or file) .. ".", { timeout = 3 })
+        return self:refresh()
+    end
+    BookList.resetBookInfoCache(file)
+    DocSettings.updateLocation(file)
+    ReadHistory:fileDeleted(file)
+    ReadCollection:removeItem(file)
+    self:reload()
+    UIManager:setDirty(self, "ui")
+end
+
+-- A kit card: title, author, format and size, progress, folder.
+function ShelfWidget:showInfo(book)
+    local lines = { book.title or book.path:match("[^/]*$") }
+    if book.author then lines[#lines + 1] = book.author end
+    local ext = (book.path:match("%.kepub%.epub$") and "kepub") or book.path:match("%.([^.]+)$") or ""
+    lines[#lines + 1] = ext:upper() .. " · " .. sizeText(lfs.attributes(book.path, "size") or 0)
+    local percent, finished = Library.progress(book.path)
+    local progress = finished and "Finished" or percent and percentText(percent) .. " read" or "Not started"
+    if book == self.current and self.time_left and not finished then
+        progress = progress .. " · " .. timeLeftText(self.time_left)
+    end
+    lines[#lines + 1] = progress
+    local folder = book.path:match("^(.*)/[^/]*$") or ""
+    local root = self.root or ""
+    if folder:sub(1, #root) == root then folder = folder:sub(#root + 2) end
+    -- Slashes get a space after them, so a deep folder wraps instead of being cut.
+    lines[#lines + 1] = folder == "" and "Home folder" or folder:gsub("/", "/ ")
+    lines[#lines + 1] = book.path:match("[^/]*$")
+    Toast.show(table.concat(lines, "\n"))
 end
 
 -- The other reader shows the code in its own Send screen; any Wi-Fi works, bookdrop.cc relays.
