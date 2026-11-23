@@ -27,7 +27,7 @@ Test plugins on the Mac first; the Kobo is only for the final manual check. `emu
 - Plugins are copied, not linked: KOReader opening a file through a link into `~/Documents` blocks on a macOS privacy prompt (the app hung in `fopen`). They go into the app's own `Contents/koreader/plugins`, as on the reader, because Shelf finds Cover Browser beside itself. The app is ad-hoc signed and not quarantined, so changing its bundle is safe; a new download needs `emu start` once to copy them back.
 
 ## What it can't test
-- The device model is `macOS` (Desktop), not a Kobo: no frontlight, no light sensor, no LED, no battery driver (it shows the Mac's), no suspend. Glow hides itself (`disabled`), so test Glow's logic with `luajit glow/logic_test.lua` and its light on the Kobo.
+- The device model is `macOS` (Desktop), not a Kobo: no light sensor, no LED, no battery driver (it shows the Mac's), no suspend. `patch-emu-light.lua` (installed as `patches/2-emu-light.lua`) fakes a natural light whose R/G/W writes land in `/tmp/emu-light/`, so Glow and its panel run here; only the real light and e-ink feel need the Kobo.
 - E-ink: no waveforms, ghosting, refresh timing or partial-update artefacts; `ink time` measurements have no twin. Speed is the Mac's, far faster than the reader.
 - Taps are gesture events, not raw touches: swipes, holds and multi-touch need their own events (not added yet).
 - Wi-Fi is faked off; patches that touch device files (`/sys`, `/dev`) do nothing.

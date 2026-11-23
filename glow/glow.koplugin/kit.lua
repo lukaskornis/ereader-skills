@@ -6,6 +6,7 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local Font = require("ui/font")
+local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local IconWidget = require("ui/widget/iconwidget")
 local NetworkMgr = require("ui/network/manager")
@@ -250,7 +251,7 @@ function Kit.Input:inputRefresh(h)
     if self.closed then return end
     local area = h and h.area
     if area then
-        UIManager:setDirty(self, function() return "fast", area end)
+        UIManager:setDirty(self, function() return "fast", Geom:new(area) end)
     else
         UIManager:setDirty(self, "fast")
     end
@@ -264,10 +265,14 @@ function Kit.Input:inputStep(id, n)
     self:inputRefresh(h)
 end
 
+-- The fast waveform leaves ghosts of every position it passed, so the control gets one clean refresh at lift.
 function Kit.Input:inputStop()
+    local id = self.input_drag or self.input_repeat_id
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
-    self.input_repeat, self.input_drag = nil, nil
+    self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
+    local h = id and not self.closed and self:inputById(id)
+    if h and h.area then UIManager:setDirty(self, function() return "ui", Geom:new(h.area) end) end
 end
 
 function Kit.Input:onTouch(_, ges)
@@ -348,6 +353,7 @@ function Kit.Input:onHold(_, ges)
         return true
     end
     local id, interval = h.id, REPEAT_FIRST_S
+    self.input_repeat_id = id
     self.input_repeat = function()
         self:inputStep(id, 1)
         interval = math.max(REPEAT_MIN_S, interval * REPEAT_SPEEDUP)

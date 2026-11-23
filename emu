@@ -45,6 +45,7 @@ setup() {
     mkdir -p "$DATA/patches" "$DATA/books"
     sync_plugins
     cp "$HERE/patch-emu-eval.lua" "$DATA/patches/2-emu-eval.lua"
+    cp "$HERE/patch-emu-light.lua" "$DATA/patches/2-emu-light.lua"
     : > "$KICK"
     [ -e "$DATA/settings.reader.lua" ] && return
     cat > "$DATA/settings.reader.lua" <<EOF
