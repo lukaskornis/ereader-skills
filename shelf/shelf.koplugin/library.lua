@@ -78,6 +78,29 @@ local function scan(dir, depth, out)
     end
 end
 
+--- One folder for the Folders screen: subfolders first, then books, each by name; hidden and .sdr folders skipped.
+function Library.listFolder(dir)
+    local entries = {}
+    local ok, iter, dir_obj = pcall(lfs.dir, dir)
+    if not ok then return entries end
+    for name in iter, dir_obj do
+        if name:sub(1, 1) ~= "." then
+            local path = dir .. "/" .. name
+            local mode = lfs.attributes(path, "mode")
+            if mode == "directory" and not name:match("%.sdr$") and not SKIP_DIRS[name] then
+                entries[#entries + 1] = { name = name, path = path, dir = true }
+            elseif mode == "file" and isBook(name) then
+                entries[#entries + 1] = { name = name, path = path, size = lfs.attributes(path, "size") }
+            end
+        end
+    end
+    table.sort(entries, function(a, b)
+        if a.dir ~= b.dir then return a.dir == true end
+        return a.name:lower() < b.name:lower()
+    end)
+    return entries
+end
+
 -- "bart hopkin_ john scoville - musical instrument design_ practical..." → author, title
 local function guessFromFileName(path)
     local _, name = util.splitFilePathName(path)

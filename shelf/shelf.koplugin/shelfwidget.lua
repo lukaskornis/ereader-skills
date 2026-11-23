@@ -235,7 +235,7 @@ end
 -- popups; the leaf shows power save. Library adds the sort and view icons.
 function ShelfWidget:buildHeader()
     local k = self.kit
-    local home = not (self.show_apps or self.show_send)
+    local home = not (self.show_apps or self.show_send or self.show_folders)
     local icons, taps = {}, {}
     local function action(icon, tap)
         icons[#icons + 1] = icon
@@ -243,6 +243,7 @@ function ShelfWidget:buildHeader()
     end
     if Power.saving() then action("leaf", function() self:togglePopup("battery") end) end
     if Device:hasFrontlight() then action("sun", function() self:togglePopup("light") end) end
+    if not self.show_send then action("search", function() self:showSearch() end) end
     if home then
         action(self.sort_mode == "new" and "sparkles" or "history",
             function() self:setSort(self.sort_mode == "new" and "read" or "new") end)
@@ -252,7 +253,8 @@ function ShelfWidget:buildHeader()
         end
         action(view[2], function() self:cycleView() end)
     end
-    local title = self.show_send and "Send" or self.show_apps and "Apps" or "Library"
+    local title = self.show_send and "Send" or self.show_apps and "Apps"
+        or self.show_folders and self:folderTitle() or "Library"
     return self:kitArea(self.width, k:px(Kit.TOPBAR), function(bb)
         local bar = k:topBar(bb, title, icons, { back = not home, menu = "settings" })
         local list = {
@@ -262,7 +264,9 @@ function ShelfWidget:buildHeader()
         }
         if bar.back then
             list[#list + 1] = { r = bar.back, tap = function()
-                if self.show_send then self:closeSend() else self:showLibrary() end
+                if self.show_send then self:closeSend()
+                elseif self.show_folders then self:folderUp()
+                else self:showLibrary() end
             end }
         end
         for i, r in ipairs(bar.actions) do list[#list + 1] = { r = r, tap = taps[i] } end
@@ -695,7 +699,7 @@ function ShelfWidget:setPaging(per_page)
     self.page = math.min(math.max(1, self.page), self.page_count)
 end
 
--- Bottom nav: one switch across the places, the current one inverted. Settings is a foldout, so it sits in the top bar.
+-- Bottom nav: one switch across the places (folders, library, apps), the current one inverted. Search and settings are not places, so they sit in the top bar.
 function ShelfWidget:footerHeight()
     return self.kit:px(Kit.BUTTON + Kit.SHADOW + Kit.G)
 end
@@ -703,17 +707,64 @@ end
 function ShelfWidget:buildFooter()
     local k = self.kit
     local G = k:px(Kit.G)
-    local icons = { "search", "folder", "books", "apps" }
+    local icons = { "folder", "books", "apps" }
     local taps = {
-        function() self:showSearch() end,
         function() self:showFolders() end,
         function() self:showLibrary() end,
         function() self:showApps() end,
     }
     return self:kitArea(self.width, self:footerHeight(), function(bb, _, y)
-        local rects = k:switch(bb, G, y, self.width - 2 * G, k:px(Kit.BUTTON), icons, self.show_apps and 4 or 3)
+        local rects = k:switch(bb, G, y, self.width - 2 * G, k:px(Kit.BUTTON), icons, self.show_folders and 1 or self.show_apps and 3 or 2)
         local list = {}
         for i, r in ipairs(rects) do list[i] = { r = r, tap = taps[i] } end
+        return list
+    end)
+end
+
+local function sizeText(bytes)
+    if bytes >= 1024 * 1024 then return string.format("%.1f MB", bytes / (1024 * 1024)) end
+    return string.format("%d KB", math.max(1, math.floor(bytes / 1024 + 0.5)))
+end
+
+-- Folders: the reader's own folders as rows (icon, name, item count or size), one page at a time; tap a folder to
+-- go in, a book to open it. Back goes up a level, and from the top back to the library.
+function ShelfWidget:folderTitle()
+    if self.folder == self.root then return "Folders" end
+    return self.folder:match("([^/]+)$") or "Folders"
+end
+
+function ShelfWidget:buildFolders(body_h)
+    local k = self.kit
+    local G, row_h = k:px(Kit.G), k:px(44)
+    local entries = Library.listFolder(self.folder)
+    local per_page = math.max(1, math.floor((body_h - G) / row_h))
+    self.page_count = math.max(1, math.ceil(#entries / per_page))
+    self.page = math.min(math.max(1, self.page), self.page_count)
+    local first = (self.page - 1) * per_page + 1
+    local last = math.min(#entries, first + per_page - 1)
+    return self:kitArea(self.width, body_h, function(bb, _, y)
+        local list = {}
+        if #entries == 0 then
+            k:text(bb, "No books here", "normal", math.floor(self.width / 2), y + math.floor(body_h / 3), "middle")
+            return list
+        end
+        local ic, base_off = k:px(20), math.floor(row_h / 2 + k:px(Kit.SIZES.subtitle * 0.35))
+        for i = first, last do
+            local e = entries[i]
+            local ry = y + (i - first) * row_h
+            k:icon(bb, e.dir and "folder" or "book-open", G, ry + math.floor((row_h - ic) / 2), ic)
+            local meta = e.dir and "" or sizeText(e.size or 0)
+            local meta_w = meta ~= "" and k:text(bb, meta, "small", self.width - G, ry + base_off, "end") + G or 0
+            if e.dir then k:icon(bb, "chevron-right", self.width - G - ic, ry + math.floor((row_h - ic) / 2), ic); meta_w = ic + G end
+            local name = e.dir and e.name or e.name:gsub("%.kepub%.epub$", ""):gsub("%.[^.]+$", "")
+            local nx = G + ic + k:px(8)
+            k:text(bb, k:fit(name, "subtitle", self.width - G - meta_w - nx), "subtitle", nx, ry + base_off)
+            bb:paintRect(G, ry + row_h - k.line, self.width - 2 * G, k.line, BLACK)
+            local path = e.path
+            list[#list + 1] = { r = { x = 0, y = ry, w = self.width, h = row_h }, tap = e.dir
+                and function() self:openFolder(path) end
+                or function() self:openBook({ path = path }) end }
+        end
         return list
     end)
 end
@@ -747,11 +798,6 @@ function ShelfWidget:buildApps()
         end
         return list
     end)
-end
-
-local function sizeText(bytes)
-    if bytes >= 1024 * 1024 then return string.format("%.1f MB", bytes / (1024 * 1024)) end
-    return string.format("%d KB", math.max(1, math.floor(bytes / 1024 + 0.5)))
 end
 
 function ShelfWidget:buildCodeBoxes()
@@ -842,7 +888,7 @@ end
 -- Small, above the footer, only when there is more than one page.
 function ShelfWidget:buildPageCount(h)
     local dimen = Geom:new{ w = self.width, h = h }
-    if self.show_apps or self.page_count <= 1 then return VerticalSpan:new{ width = h } end
+    if self.show_apps and not self.show_folders or self.page_count <= 1 then return VerticalSpan:new{ width = h } end
     return CenterContainer:new{ dimen = dimen,
         TextWidget:new{ text = string.format("%d / %d", self.page, self.page_count), face = self:face(9) } }
 end
@@ -856,7 +902,7 @@ function ShelfWidget:rebuild()
     self:scheduleClock()
     local covers = self.view == "covers"
     local top = VerticalGroup:new{ align = "left", header }
-    if self.show_apps then
+    if self.show_apps or self.show_folders then
         -- No hero or strip.
     elseif covers then
         local hero = self:buildHero()
@@ -874,7 +920,9 @@ function ShelfWidget:rebuild()
     local body_h = self.height - top:getSize().h - footer_h - count_h
     -- The page count needs the body's paging, so the body is built first.
     local body
-    if self.show_send then
+    if self.show_folders then
+        body = self:buildFolders(body_h)
+    elseif self.show_send then
         body = self:buildSend()
     elseif self.show_apps then
         body = self:buildApps()
@@ -1076,12 +1124,23 @@ function ShelfWidget:onSwipe(_, ges)
         if dir == "east" then self:showLibrary() end
         return true
     end
+    if self.show_folders then
+        if dir == "west" and self.page < self.page_count then self.page = self.page + 1
+        elseif dir == "east" and self.page > 1 then self.page = self.page - 1
+        elseif dir == "west" then self:showLibrary() return true
+        else return true end
+        self:refresh()
+        return true
+    end
     if dir == "west" and self.page < self.page_count then
         self.page = self.page + 1
     elseif dir == "east" and self.page > 1 then
         self.page = self.page - 1
     elseif dir == "west" then
         self:showApps()
+        return true
+    elseif dir == "east" then
+        self:showFolders()
         return true
     else
         return true
@@ -1169,7 +1228,26 @@ function ShelfWidget:openBook(book)
 end
 
 function ShelfWidget:showFolders()
-    UIManager:close(self)
+    if self.show_folders then return end
+    self:stopSend()
+    self.show_apps, self.show_send, self.show_folders = false, false, true
+    self.folder = self.folder or self.root
+    self.library_page = self.page
+    self.page = 1
+    self:refresh()
+end
+
+function ShelfWidget:openFolder(path)
+    self.folder = path
+    self.page = 1
+    self:refresh()
+end
+
+function ShelfWidget:folderUp()
+    if self.folder == self.root then return self:showLibrary() end
+    self.folder = self.folder:match("^(.*)/[^/]+$") or self.root
+    self.page = 1
+    self:refresh()
 end
 
 function ShelfWidget:showSearch()
@@ -1181,15 +1259,17 @@ function ShelfWidget:showHistory()
 end
 
 function ShelfWidget:showLibrary()
-    if not self.show_apps then return end
+    if not (self.show_apps or self.show_folders) then return end
     self:stopSend()
-    self.show_apps = false
+    if self.show_folders then self.page = self.library_page or 1 end
+    self.show_apps, self.show_folders = false, false
     self:refresh()
 end
 
 function ShelfWidget:showApps()
     if self.show_apps and not self.show_send then return end
     self:stopSend()
+    self.show_folders = false
     self.show_apps = true
     self:refresh()
 end
