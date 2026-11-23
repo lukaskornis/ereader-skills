@@ -23,6 +23,7 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
 - `paper/page.lua`: `Page`, the full-screen base screen. Set `title` (`icon`, a themed mark before it; `actions`, icon names for the bar),
   override `paintBody(bb, top)`, add taps with `self:target(rect, tap, hold)`. `onBack` closes by default;
   `onAction(i)` gets the bar's action taps; `menu` (an icon name) puts a foldout icon at the far right and `onMenu()` gets its tap.
+  A page can host a KOReader widget in its body by painting it there (Claude chat's view paints a bare `HtmlBoxWidget` and passes it the body's holds for text selection).
   Row actions go inline in the row (Claude chat's chats: a hold shows pencil and trash icon buttons at the row's right; trash becomes Delete + x), never a popup. Call `Page.init(self)` and `Page.onCloseWidget(self)` from overrides.
   `Kit.Input.mix` copies the input handlers onto the instance, so a page that takes raw gestures (Word search
   strokes) sets its own handlers after `Page.init` and falls back to `Kit.Input.onX` when it doesn't use them.
