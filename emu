@@ -27,7 +27,7 @@ wait_for() {
 eval_lua() {
     running || die "KOReader is not running (emu start)"
     rm -f "$OUT"
-    printf '%s\n' "$1" > "$SCRIPT"
+    printf 'EMU_HERE = "%s"\n%s\n' "$HERE" "$1" > "$SCRIPT"
     open -g -a "$APP" "$KICK"
     wait_for "$OUT" 1500 || die "no answer from KOReader in 30 s (emu log)"
     cat "$OUT"
@@ -130,6 +130,13 @@ cmd_tap() {
 require('ui/uimanager'):sendEvent(Event:new('Gesture', {ges = 'tap', pos = Geom:new{x = $1, y = $2, w = 0, h = 0}, time = require('ui/time').now()})) end"
 }
 
+# Replays inputs recorded on the reader (ink inputs --out FILE) in virtual time: holds repeat, nothing waits.
+cmd_replay() {
+    [ $# -eq 1 ] && [ -f "$1" ] || die "replay needs a FILE from ink inputs --out"
+    cmd_eval "local R = dofile('$HERE/replay.lua'); local advance, restore = R.clock()
+local ok, n = pcall(R.play, R.load('$1'), advance); advance(2); restore(); return ok and (n .. ' inputs replayed') or ('error: ' .. tostring(n))"
+}
+
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -140,8 +147,9 @@ case "$cmd" in
     eval) cmd_eval "$@" ;;
     reload) cmd_reload "$@" ;;
     tap) cmd_tap "$@" ;;
+    replay) cmd_replay "$@" ;;
     log) tail -n "${1:-40}" "$LOG" ;;
     show) eval_lua 'EMU.show(); return "shown"' ;;
     hide) eval_lua 'EMU.hide(); return "hidden"' ;;
-    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|log [N]|show|hide" ;;
+    *) die "usage: emu start|stop|restart|shot [OUT] [--max N]|eval CODE|reload NAME|tap X Y|replay FILE|log [N]|show|hide" ;;
 esac
