@@ -5,8 +5,6 @@ button once saved) at the bottom. The download runs in a subprocess (net.lua), s
 status line or Cancel stops it. A swipe right closes the page.
 --]]--
 
-local ConfirmBox = require("ui/widget/confirmbox")
-local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
@@ -162,10 +160,14 @@ function Detail:paintBody(bb, top)
     local path = self:path()
     if busy then
         self:target(k:button(bb, G, by, W - 2 * G, bh, "Cancel"), function() self:cancel() end)
+    elseif path and self.removing then
+        -- The trash confirms in place: Remove where Open was, x where the trash was.
+        self:target(k:accent(bb, G, by, W - 3 * G - bh, bh, "Remove", { icon = "trash" }), function() self:remove(path) end)
+        self:target(k:iconButton(bb, W - G - bh, by, bh, bh, "x"), function() self.removing = false end)
     elseif path then
         local r = k:button(bb, G, by, W - 3 * G - bh, bh, "Open")
         self:target(r, function() self:openBook(path) end)
-        self:target(k:iconButton(bb, W - G - bh, by, bh, bh, "trash"), function() self:confirmRemove(path) end)
+        self:target(k:iconButton(bb, W - G - bh, by, bh, bh, "trash"), function() self.removing = true end)
     else
         self:target(k:button(bb, G, by, W - 2 * G, bh, "Download"), function() self:download() end)
     end
@@ -176,12 +178,14 @@ end
 function Detail:download()
     local book = self.book
     if not book.epub then
-        UIManager:show(InfoMessage:new{ text = "No EPUB for this book.", timeout = 3 })
+        self.message = "No EPUB for this book."
+        self:refresh()
         return
     end
     local dir = Store.booksDir()
     if not util.makePath(dir) then
-        UIManager:show(InfoMessage:new{ text = "Cannot create " .. dir, timeout = 4 })
+        self.message = "Cannot create " .. dir
+        self:refresh()
         return
     end
     local path = dir .. "/" .. Store.freeName(dir, book)
@@ -248,18 +252,12 @@ function Detail:cancel()
     self:refresh()
 end
 
-function Detail:confirmRemove(path)
-    UIManager:show(ConfirmBox:new{
-        text = "Remove this book from the device?",
-        ok_text = "Remove",
-        ok_callback = function()
-            os.remove(path)
-            os.remove((path:gsub("%.epub$", "")) .. ".jpg")
-            Store.forgetDownload(self.book.id)
-            self:refreshFileManager()
-            self:refresh()
-        end,
-    })
+function Detail:remove(path)
+    self.removing = false
+    os.remove(path)
+    os.remove((path:gsub("%.epub$", "")) .. ".jpg")
+    Store.forgetDownload(self.book.id)
+    self:refreshFileManager()
 end
 
 function Detail:openBook(path)

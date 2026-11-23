@@ -136,7 +136,7 @@ local function rowHeight(k, l)
     return k:lineHeight(l[2])
 end
 
--- The card's width and height for these rows on a screen W wide: 200 units, wider when a switch's words need it.
+-- The card's width and height for these rows on a screen W wide: 200 units, wider when a switch's or buttons' words need it.
 function Page.cardSize(k, lines, W)
     local G = k:px(Kit.G)
     local h, w = G, k:px(200)
@@ -148,6 +148,10 @@ function Page.cardSize(k, lines, W)
                 if type(it) == "table" then widest = math.max(widest, k:textWidth(it.label, "subtitle")) end
             end
             w = math.max(w, 2 * G + #l.switch * (widest + G))
+        elseif l.buttons then
+            local widest = 0
+            for _, b in ipairs(l.buttons) do widest = math.max(widest, k:textWidth(b[1], "subtitle")) end
+            w = math.max(w, 2 * G + #l.buttons * (widest + 3 * G) - G)
         end
     end
     return math.min(W - 2 * G, w), h

@@ -57,6 +57,17 @@ The shared component library for every paper-style KOReader app (rules in `ui-st
   Empty or blank text doesn't submit unless `allow_empty`. Refresh: every tap repaints through `Kit.Input`, so the
   diff sends only the changed pixels: a letter is one small UI refresh of the field; shift or a layer change
   refreshes each changed key label separately, nothing else.
+- `paper/timepick.lua`: `TimePick.ask{ title, icon, minutes, onSubmit(minutes), onCancel() }`, a Page for a time of
+  day (KOReader's DateTimeWidget replaced; Shelf's light timer). Direct input, no spinners: the 24 hours as one kit
+  switch in 6 columns, the minutes in fives as a second, then the primary button "Set 07:30" with − and + accent
+  squares either side for single minutes (step targets: hold repeats, rapid taps step 5 and 10; wraps past midnight).
+  The six switch rows share the screen below the bar, cells at most square. Back cancels; it closes before `onSubmit`.
+- `paper/toast.lua`: `Toast.show(text, { timeout, sticky, buttons, onClose })`, a raised card dropped from under the
+  top bar, centred, with a white margin of G (KOReader's InfoMessage and small ButtonDialogs replaced). Text wraps in
+  normal size, `\n` breaks a line. Without buttons it is a KOReader toast: any input closes it (unless `sticky`) and
+  still reaches the screen below. `buttons = { { label, fn } }` adds a row of accent buttons and makes it modal: a
+  button closes it, then runs fn; a tap outside closes it. `t:set(text, timeout)` repaints it in place (progress);
+  `t:close()`. Rows are `Page.drawCard`'s. Confirms of a row action stay inline in the row (Books' trash), not here.
 - `paper/keys.lua`: the keyboard's layouts and editing state (UTF-8 characters, cursor, layer, shift), no KOReader
   requires; `luajit paperkit/keys_logic_test.lua`. `Keys.new(text, layer, multiline)`; the multi-line field's pure
   parts: `Keys.wrap(chars, measure, w)` (lines as char ranges; newlines end lines, a wrap space hangs on the earlier
@@ -119,7 +130,7 @@ sets them. Another indicator tap switches cards, the same one or any tap outside
 no input. Kit.Input's pixel diff refreshes only the card's rect (A2 for its black and white). `Page.card` holds the
 open one. `Page.cardLines(ctx)` builds the rows (needs only `ctx.card`, `ctx:refresh()` for async changes and
 `ctx:toggleCard()`); row kinds: text, label + toggle, label + chevron, bar (icon, set), kit switch (pick), accent
-buttons. An app appends its own rows, then `Page.cardSize(kit, lines, W)` (200 units, wider when a switch's words
+buttons. An app appends its own rows, then `Page.cardSize(kit, lines, W)` (200 units, wider when a switch's or buttons' words
 need it) and `Page.drawCard(kit, bb, x, y, w, h, lines)` paint it and return the tap (and bar drag) targets. Shelf
 paints its own bar and uses these for all four cards, adding auto light to the light card and power save to the
 battery card.

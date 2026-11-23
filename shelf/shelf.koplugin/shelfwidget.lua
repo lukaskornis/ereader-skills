@@ -24,7 +24,6 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconWidget = require("ui/widget/iconwidget")
 local ImageWidget = require("ui/widget/imagewidget")
 local QRWidget = require("ui/widget/qrwidget")
-local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
@@ -46,6 +45,8 @@ local Clock = require("paper.clock")
 local Keyboard = require("paper.keyboard")
 local Kit = require("paper.kit")
 local Page = require("paper.page")
+local TimePick = require("paper.timepick")
+local Toast = require("paper.toast")
 local Library = require("library")
 local Power = require("power")
 local Profile = require("profile")
@@ -293,12 +294,7 @@ local function clockText(minutes)
 end
 
 function ShelfWidget:pickTime(minutes, title, callback)
-    local DateTimeWidget = require("ui/widget/datetimewidget")
-    UIManager:show(DateTimeWidget:new{
-        hour = math.floor(minutes / 60), min = minutes % 60,
-        title_text = title, ok_text = "Set",
-        callback = function(time) callback(time.hour * 60 + time.min) end,
-    })
+    TimePick.ask{ title = title, icon = "sun", minutes = minutes, onSubmit = callback }
 end
 
 local AUTO_MODES = { "off", "schedule", "sensor" }
@@ -1048,7 +1044,7 @@ function ShelfWidget:askSendTo(book, text)
         onSubmit = function(typed)
             local key = typed:gsub("%s", ""):upper()
             if not key:match("^%w%w%w%w$") then
-                UIManager:show(InfoMessage:new{ text = "The code has 4 letters.", timeout = 2 })
+                Toast.show("The code has 4 letters.", { timeout = 2 })
                 return self:askSendTo(book, typed)
             end
             NetworkMgr:runWhenConnected(function() self:sendTo(book, key) end)
@@ -1056,13 +1052,12 @@ function ShelfWidget:askSendTo(book, text)
     }
 end
 
--- The upload runs in a subprocess; a message shows its progress and stays until the result.
+-- The upload runs in a subprocess; a toast shows its progress in place and stays until the result.
 function ShelfWidget:sendTo(book, key)
     local message
     local function show(text, timeout)
-        if message then UIManager:close(message) end
-        message = InfoMessage:new{ text = text, timeout = timeout }
-        UIManager:show(message)
+        if message and not message.closed then return message:set(text, timeout) end
+        message = Toast.show(text, { timeout = timeout, sticky = true })
     end
     local name = book.path:match("([^/]+)$"):gsub("%.[^.]+$", "")
     local shown_tenth = -1

@@ -9,7 +9,6 @@ external. Selecting text adds Claude buttons to the highlight dialog: in a chat 
 book they start a new chat about the passage.
 ]]
 local Blitbuffer = require("ffi/blitbuffer")
-local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local DataStorage = require("datastorage")
 local Device = require("device")
@@ -19,7 +18,6 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local HtmlBoxWidget = require("ui/widget/htmlboxwidget")
 local IconButton = require("ui/widget/iconbutton")
-local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local JSON = require("json")
 local LeftContainer = require("ui/widget/container/leftcontainer")
@@ -46,6 +44,7 @@ if not package.path:find("paperkit.koplugin", 1, true) then
     package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
 end
 local Keyboard = require("paper.keyboard")
+local Toast = require("paper.toast")
 
 local HEADER = "<!--claudechat "
 local REQUEST_TIMEOUT_S = 600
@@ -679,24 +678,15 @@ end
 -- While a reply is being written only Copy is offered: a second question would cut it off.
 function ChatView:onSelected(text)
     local box = self.body[1]
-    local dialog
-    local function unselect()
-        if box:clearHighlight() then box:redrawHighlight() end
-    end
-    local function action(label, run)
-        return { text = label, callback = function()
-            UIManager:close(dialog)
-            unselect()
-            run()
-        end }
-    end
-    local row = { action(_("Copy"), function() Device.input.setClipboardText(text) end) }
+    local row = { { _("Copy"), function() Device.input.setClipboardText(text) end } }
     if not self.pending then
-        table.insert(row, action(_("More on that"), function() self.on_select("more", text) end))
-        table.insert(row, action(_("New chat"), function() self.on_select("new", text) end))
+        table.insert(row, { _("More on that"), function() self.on_select("more", text) end })
+        table.insert(row, { _("New chat"), function() self.on_select("new", text) end })
     end
-    dialog = ButtonDialog:new{ buttons = { row }, tap_close_callback = unselect }
-    UIManager:show(dialog)
+    -- The card closes (and unselects) before the action runs.
+    Toast.show(shorten(text, 60), { buttons = row, onClose = function()
+        if box:clearHighlight() then box:redrawHighlight() end
+    end })
 end
 
 -- The settings changed: lay the exchange in view out again from its first page.
@@ -793,7 +783,7 @@ function ClaudeChat:addToMainMenu(menu_items)
         sorting_hint = "tools",
         sub_item_table = {
             { text = _("New chat…"), keep_menu_open = false, callback = function() self:askNewChat() end },
-            { text = _("Chats"), callback = function() self:showChats() end },
+            { text = _("Chats"), callback = function() self:open() end },
             { text = _("Settings"), callback = function() self:showSettings() end },
         },
     }
@@ -815,16 +805,6 @@ function ClaudeChat:editRelay(on_saved)
             on_saved()
         end,
     }
-end
-
-function ClaudeChat:showChats()
-    local dir = chatsDir()
-    if self.ui.document then
-        self.ui:onClose()
-        self.ui:showFileManager(dir .. "/")
-        return
-    end
-    self.ui.file_chooser:changeToPath(dir)
 end
 
 -- The Shelf's Claude tile. It stays under an open chat, so closing the chat comes back to the list.
@@ -943,7 +923,7 @@ function ClaudeChat:send(file, chat, prompt, label, choice)
     startLocalRelay()
     local cfg = config()
     if not cfg.host or not cfg.key then
-        UIManager:show(InfoMessage:new{ text = _("Not paired with the Mac. On the Mac run:\nrelay.py pair") })
+        Toast.show(_("Not paired with the Mac. On the Mac run:\nrelay.py pair"), { timeout = 6 })
         return
     end
     -- Typed questions (no label) are kept until answered, so a failure, a dismiss or a crash never loses them.
@@ -1082,33 +1062,24 @@ function ClaudeChat:saveReply(res, file, chat, prompt, label, choice)
     table.insert(chat.turns, { role = "assistant", html = res.html })
     local saved, err = saveChat(file, chat)
     if not saved then
-        UIManager:show(InfoMessage:new{ text = T(_("Could not save the chat:\n%1"), tostring(err)) })
+        Toast.show(T(_("Could not save the chat:\n%1"), tostring(err)), { timeout = 6 })
         return false
     end
     return true
 end
 
 function ClaudeChat:showSendFailed(err, file, chat, prompt, label, choice)
-    local dialog
-    local buttons = {{
-        { text = _("Close"), callback = function() UIManager:close(dialog) end },
-        { text = _("Retry"), callback = function()
-            UIManager:close(dialog)
-            self:send(file, chat, prompt, label, choice)
-        end },
-    }}
+    local buttons = {
+        { _("Close"), function() end },
+        { _("Retry"), function() self:send(file, chat, prompt, label, choice) end },
+    }
     if not label then
-        table.insert(buttons[1], 2, { text = _("Edit"), callback = function()
-            UIManager:close(dialog)
+        table.insert(buttons, 2, { _("Edit"), function()
             self:prompt(_("Edit question"), function(text, picked) self:send(file, chat, text, nil, picked) end,
                 prompt, choice)
         end })
     end
-    dialog = ButtonDialog:new{
-        title = err .. "\n\n" .. (label and _("Not sent.") or _("Your question is kept.")),
-        buttons = buttons,
-    }
-    UIManager:show(dialog)
+    Toast.show(err .. "\n" .. (label and _("Not sent.") or _("Your question is kept.")), { buttons = buttons })
 end
 
 function ClaudeChat:openChat(file, anchor)
