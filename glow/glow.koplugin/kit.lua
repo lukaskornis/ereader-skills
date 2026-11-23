@@ -216,13 +216,12 @@ function Kit.hit(r, x, y)
     return r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
 end
 
--- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, mark, value_r, tap, hold, step, drag }.
+-- Input mixin for a full-screen InputContainer that keeps a `hits` list of { id, r, live_r, tap, hold, step, drag }.
 -- step(n) moves a value by n: a tap steps once, rapid taps step bigger, a hold repeats faster and faster.
 -- drag(x) sets a value from the finger: it starts on touch and follows the finger, even off the control, until it lifts.
--- mark is the rect of the part that moves with the value, value_r the printed value; with mark, moves refresh
--- only those strips (see inputRefresh), without it the whole widget refreshes.
+-- live_r is the rect that can change while the control moves (bar and value, not the buttons); with it, moves
+-- refresh only the pixels that changed (see inputRefresh), without it the whole widget refreshes.
 local FAST_TAP_S = 0.4
-local CLEAN_S = 0.2
 local REPEAT_FIRST_S, REPEAT_MIN_S, REPEAT_SPEEDUP = 0.4, 0.05, 0.8
 
 Kit.Input = {}
@@ -262,40 +261,72 @@ function Kit.Input:inputById(id)
     end
 end
 
-local function union(a, b)
-    if not a then return b end
-    if not b then return a end
-    local x, y = math.min(a.x, b.x), math.min(a.y, b.y)
-    return { x = x, y = y, w = math.max(a.x + a.w, b.x + b.w) - x, h = math.max(a.y + a.h, b.y + b.h) - y }
-end
+local ffi = require("ffi")
+local BB8 = 1
+-- Columns closer than this merge into one refresh; each ioctl costs more than a few extra pixels.
+local GAP = 16
 
--- Moving controls skip the UI manager, as Paint does: the widget repaints straight into the screen and only the
--- strip that changed (the control's mark before and after, and its value) refreshes with A2, the fastest
--- waveform. A2 leaves ghosts that only a flash clears, so the swept strip flashes once when the finger pauses
--- or lifts; the rest of the control, buttons included, is never refreshed while it moves.
+-- Moving controls refresh like Paint: the widget repaints straight into the screen, the control's live rect is
+-- compared byte by byte with how it was, and only the boxes of pixels that changed refresh with A2. Pixels that
+-- did not change are never driven, so nothing around the moving part flickers or goes stale.
 function Kit.Input:inputRefresh(h)
     if self.closed then return end
-    if not (h and h.mark) then
+    local r = h and h.live_r
+    if not r then
         UIManager:setDirty(self, "fast")
         return
     end
-    local old = h.mark
-    self:paintTo(Screen.bb, 0, 0)
-    local now = self:inputById(h.id) or h
-    local strip = union(old, now.mark)
-    Screen:refreshA2(strip.x, strip.y, strip.w, strip.h)
-    if now.value_r then Screen:refreshA2(now.value_r.x, now.value_r.y, now.value_r.w, now.value_r.h) end
-    self.input_swept = union(union(self.input_swept, strip), now.value_r)
-    if self.input_clean then UIManager:unschedule(self.input_clean) end
-    self.input_clean = function() self:inputClean() end
-    UIManager:scheduleIn(CLEAN_S, self.input_clean)
-end
-
-function Kit.Input:inputClean()
-    if self.input_clean then UIManager:unschedule(self.input_clean) end
-    local r = self.input_swept
-    self.input_clean, self.input_swept = nil, nil
-    if r and not self.closed then UIManager:setDirty(self, function() return "flashui", Geom:new(r) end) end
+    local bb = Screen.bb
+    if bb:getType() ~= BB8 or bb:getRotation() ~= 0 then
+        self:paintTo(bb, 0, 0)
+        Screen:refreshA2(r.x, r.y, r.w, r.h)
+        return
+    end
+    -- Compared 8 pixels at a time, so the rect is widened to 8-pixel words.
+    local x8 = r.x - r.x % 8
+    r = { x = x8, y = r.y, w = math.ceil((r.x + r.w - x8) / 8) * 8, h = r.h }
+    local stride, size = bb.stride, r.w * r.h
+    if not self.input_shadow or self.input_shadow_n < size then
+        self.input_shadow, self.input_shadow_n = ffi.new("uint8_t[?]", size), size
+        self.input_cols = ffi.new("int16_t[?]", 2 * bb:getWidth())
+    end
+    local shadow, base = self.input_shadow, ffi.cast("uint8_t *", bb.data)
+    for row = 0, r.h - 1 do ffi.copy(shadow + row * r.w, base + (r.y + row) * stride + r.x, r.w) end
+    self:paintTo(bb, 0, 0)
+    -- Per 8-pixel column, the first and last changed row; -1 when the column is unchanged.
+    local words = r.w / 8
+    local top, bottom = self.input_cols, self.input_cols + bb:getWidth()
+    for c = 0, words - 1 do top[c] = -1 end
+    for row = 0, r.h - 1 do
+        local old = ffi.cast("uint64_t *", shadow + row * r.w)
+        local new = ffi.cast("uint64_t *", base + (r.y + row) * stride + r.x)
+        for c = 0, words - 1 do
+            if old[c] ~= new[c] then
+                if top[c] < 0 then top[c] = row end
+                bottom[c] = row
+            end
+        end
+    end
+    local c = 0
+    while c < words do
+        if top[c] >= 0 then
+            local x0, x1, y0, y1, gap = c, c, top[c], bottom[c], 0
+            c = c + 1
+            while c < words and gap <= GAP / 8 do
+                if top[c] >= 0 then
+                    x1, gap = c, 0
+                    if top[c] < y0 then y0 = top[c] end
+                    if bottom[c] > y1 then y1 = bottom[c] end
+                else
+                    gap = gap + 1
+                end
+                c = c + 1
+            end
+            Screen:refreshA2(r.x + 8 * x0, r.y + y0, 8 * (x1 - x0 + 1), y1 - y0 + 1)
+        else
+            c = c + 1
+        end
+    end
 end
 
 function Kit.Input:inputBusy() return self.input_drag ~= nil or self.input_repeat ~= nil end
@@ -311,7 +342,6 @@ function Kit.Input:inputStop()
     if self.input_repeat then UIManager:unschedule(self.input_repeat) end
     if self.input_flush then UIManager:unschedule(self.input_flush); self.input_flush() end
     self.input_repeat, self.input_repeat_id, self.input_drag = nil, nil, nil
-    self:inputClean()
 end
 
 function Kit.Input:onTouch(_, ges)
