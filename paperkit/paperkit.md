@@ -112,11 +112,22 @@ each minute boundary (one scheduled task, dropped on suspend, rescheduled on res
 `NetworkConnected`/`NetworkDisconnected` and `Charging`/`NotCharging`. A repaint only happens while the page is on top.
 Indicator cards: a tap on the clock, Wi-Fi or battery (`topBar` returns `clock`, `wifi`, `battery` rects) drops a
 raised paper card from under the bar at the right: clock = time, date, uptime (from `/proc/uptime`, hidden where
-missing); Wi-Fi = Wi-Fi with an I/O slide toggle (readers with a Wi-Fi toggle only; the emulator has none) and the
-network name, "Not connected" or "Off"; battery = charge %, Charging / Full / On battery, and a ticked bar. Another
-indicator tap switches cards, the same one or any tap outside closes it; while open the body takes no input. Kit.Input's
-pixel diff refreshes only the card's rect (A2 for its black and white). `Page.card` holds the open one. Shelf paints
-its own bar, so it keeps its own popups for Wi-Fi, light and battery; its clock popup is this card (`Page.cardLines`).
+missing); Wi-Fi = Wi-Fi with an I/O slide toggle and a Networks row (KOReader's scan list) on readers with a Wi-Fi
+toggle (the emulator has none), and the network name, "Not connected" or "Off"; battery = charge %, Charging / Full /
+On battery, and a ticked bar; light (opened by an app's sun action, Shelf) = brightness and warmth bars, tap or drag
+sets them. Another indicator tap switches cards, the same one or any tap outside closes it; while open the body takes
+no input. Kit.Input's pixel diff refreshes only the card's rect (A2 for its black and white). `Page.card` holds the
+open one. `Page.cardLines(ctx)` builds the rows (needs only `ctx.card`, `ctx:refresh()` for async changes and
+`ctx:toggleCard()`); row kinds: text, label + toggle, label + chevron, bar (icon, set), kit switch (pick), accent
+buttons. An app appends its own rows, then `Page.cardSize(kit, lines, W)` (200 units, wider when a switch's words
+need it) and `Page.drawCard(kit, bb, x, y, w, h, lines)` paint it and return the tap (and bar drag) targets. Shelf
+paints its own bar and uses these for all four cards, adding auto light to the light card and power save to the
+battery card.
+
+Pictures and paging: `image` paints a picture fitted in a box from a small cache; `hasImage` / `loadImage` let a grid
+paint frames first and decode on the next tick (Sleep screen's picker). `pager(bb, x, y, w, h, label, first, last)` is
+the footer pager: "2 / 5" between chevron icon buttons, dotted at an end; returns prev and next rects (nil at the
+ends) and the left chevron's x (Books, Sleep picture).
 
 ## Using it from an app
 While a plugin loads, KOReader's `package.path` holds only that plugin, so the app adds the kit at the top of

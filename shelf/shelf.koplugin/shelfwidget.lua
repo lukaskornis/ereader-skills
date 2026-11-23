@@ -209,7 +209,7 @@ function ShelfWidget:kitArea(w, h, paint, inert)
     if inert then return area end
     table.insert(self.hits, { frame = area, callback = function(ges)
         for _, t in ipairs(area.rects) do
-            if Kit.hit(t.r, ges.pos.x, ges.pos.y) then return t.tap() end
+            if Kit.hit(t.r, ges.pos.x, ges.pos.y) then return t.tap(ges.pos.x, ges.pos.y) end
         end
     end, hold = function(ges)
         for _, t in ipairs(area.rects) do
@@ -286,64 +286,8 @@ function ShelfWidget:buildHeader()
     end)
 end
 
--- Popups: a bordered box under the header's right edge. Rows are split by thin grey lines.
-local POPUP_W = 190
-local ROW_H = 24
-
-function ShelfWidget:switch(on)
-    local k = self.kit
-    return self:kitArea(k:px(52), k:px(26), function(bb, x, y) k:toggle(bb, x, y, on) end, true)
-end
-
--- label left, widget right, one popup row tall.
-function ShelfWidget:popupRow(label, widget, callback, label_color)
-    local inner_w = self:px(POPUP_W) - 2 * self:px(8)
-    local row = OverlapGroup:new{
-        dimen = Geom:new{ w = inner_w, h = self:px(ROW_H) },
-        LeftContainer:new{ dimen = Geom:new{ w = inner_w, h = self:px(ROW_H) },
-            TextWidget:new{ text = label, face = self:face(label_color and 10 or 11), fgcolor = label_color or BLACK,
-                max_width = inner_w - (widget and widget:getSize().w + self:px(6) or 0) } },
-        RightContainer:new{ dimen = Geom:new{ w = inner_w, h = self:px(ROW_H) },
-            widget or HorizontalSpan:new{ width = 0 } },
-    }
-    row = HorizontalGroup:new{ HorizontalSpan:new{ width = self:px(8) }, row, HorizontalSpan:new{ width = self:px(8) } }
-    if callback then return self:tappable(row, callback) end
-    return row
-end
-
-function ShelfWidget:popupLine()
-    return LineWidget:new{ background = LIGHT,
-        dimen = Geom:new{ w = self:px(POPUP_W) - 2 * self.line_w, h = self.line_w } }
-end
-
--- A bar that sets value 0..1 from where it is tapped; the frame's padding widens the target.
-function ShelfWidget:slider(icon, percent, callback)
-    local bar_w = self:px(POPUP_W - 16 - 20)
-    local bar = self:bar(bar_w, self:px(6), percent)
-    local target = self:tappable(FrameContainer:new{ padding = 0, padding_top = self:px(8),
-        padding_bottom = self:px(8), bordersize = 0, bar },
-        function(ges, frame)
-            local value = (ges.pos.x - frame.dimen.x) / frame.dimen.w
-            callback(math.min(1, math.max(0, value)))
-        end)
-    return HorizontalGroup:new{ align = "center", HorizontalSpan:new{ width = self:px(8) },
-        self:icon(icon, 12), HorizontalSpan:new{ width = self:px(8) }, target }
-end
-
-function ShelfWidget:segment(options, current, callback)
-    local seg = HorizontalGroup:new{}
-    for _, o in ipairs(options) do
-        local on = current == o[1]
-        table.insert(seg, self:tappable(
-            FrameContainer:new{ padding = 0, padding_left = self:px(5), padding_right = self:px(5),
-                padding_top = self:px(1), padding_bottom = self:px(1),
-                bordersize = 0, background = on and BLACK or nil,
-                TextWidget:new{ text = o[2], face = self:face(10), fgcolor = on and WHITE or BLACK } },
-            function() callback(o[1]) end))
-    end
-    return FrameContainer:new{ padding = 0, bordersize = self.line_w, color = BLACK, seg }
-end
-
+-- Popups are the kit's indicator cards (Page.cardLines and Page.drawCard, as on every paper Page); Shelf adds its
+-- own rows: auto light (a switch and the schedule's times) to the light card, power save to the battery card.
 local function clockText(minutes)
     return string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
 end
@@ -357,117 +301,74 @@ function ShelfWidget:pickTime(minutes, title, callback)
     })
 end
 
-function ShelfWidget:buildLightPopup(rows)
-    local pd = Device:getPowerDevice()
-    table.insert(rows, self:slider("sun", Power.brightness() / pd.fl_max, function(v)
-        Power.setBrightness(math.floor(v * pd.fl_max + 0.5))
-        self:refreshPopup()
-    end))
-    if Device:hasNaturalLight() then
-        table.insert(rows, self:popupLine())
-        table.insert(rows, self:slider("temperature", pd:frontlightWarmth() / 100, function(v)
-            pd:setWarmth(math.floor(v * 100 + 0.5))
-            self:refreshPopup()
-        end))
+local AUTO_MODES = { "off", "schedule", "sensor" }
+local AUTO_LABELS = { off = "Manual", schedule = "Timer", sensor = "Sensor" }
+
+function ShelfWidget:cardLines()
+    -- The kit's rows only need the open card's name, a way to close it and a repaint for async changes.
+    local ctx = { card = self.popup,
+        toggleCard = function() self.popup = nil end,
+        refresh = function() if self.popup then self:refreshPopup() else self:refresh() end end }
+    local lines = Page.cardLines(ctx)
+    if self.popup == "light" then
+        local modes, chosen = {}, 1
+        local mode = Power.autoMode()
+        for _, m in ipairs(AUTO_MODES) do
+            if m ~= "sensor" or Power.hasSensor() then
+                modes[#modes + 1] = { label = AUTO_LABELS[m], id = m }
+                if m == mode then chosen = #modes end
+            end
+        end
+        lines[#lines + 1] = { switch = modes, chosen = chosen, pick = function(i) Power.setAutoMode(modes[i].id) end }
+        if mode == "schedule" then
+            local from, to = Power.schedule()
+            lines[#lines + 1] = { buttons = {
+                { "On " .. clockText(from), function()
+                    self:pickTime(from, "Light on at", function(m) Power.setSchedule(m, to) self:refreshPopup() end)
+                end },
+                { "Off " .. clockText(to), function()
+                    self:pickTime(to, "Light off at", function(m) Power.setSchedule(from, m) self:refreshPopup() end)
+                end },
+            } }
+        end
+    elseif self.popup == "battery" then
+        lines[#lines + 1] = { "Power save", "subtitle", toggle = Power.saving(),
+            tap = function() Power.setSaving(not Power.saving()) end }
+        lines[#lines + 1] = { Device:hasFrontlight() and "Wi-Fi and light off, slower CPU" or "Wi-Fi off, slower CPU",
+            "small" }
     end
-    table.insert(rows, self:popupLine())
-    local modes = { { "off", "Off" }, { "schedule", "Schedule" } }
-    if Power.hasSensor() then table.insert(modes, { "sensor", "Sensor" }) end
-    local mode = Power.autoMode()
-    table.insert(rows, self:popupRow("Auto", self:segment(modes, mode, function(m) Power.setAutoMode(m) end)))
-    if mode == "schedule" then
-        local from, to = Power.schedule()
-        table.insert(rows, self:popupLine())
-        local times = HorizontalGroup:new{ align = "center",
-            self:tappable(TextWidget:new{ text = clockText(from), face = self:face(11) }, function()
-                self:pickTime(from, "Light on at", function(m) Power.setSchedule(m, to) self:refreshPopup() end)
-            end),
-            TextWidget:new{ text = "  –  ", face = self:face(11) },
-            self:tappable(TextWidget:new{ text = clockText(to), face = self:face(11) }, function()
-                self:pickTime(to, "Light off at", function(m) Power.setSchedule(from, m) self:refreshPopup() end)
-            end),
-        }
-        table.insert(rows, self:popupRow("On", times))
-    end
+    return lines
 end
 
-function ShelfWidget:buildWifiPopup(rows)
-    local on = NetworkMgr:isWifiOn()
-    table.insert(rows, self:popupRow("Wi-Fi", self:switch(on), function() self:toggleWifi() end))
-    if on then
-        table.insert(rows, self:popupLine())
-        local name = NetworkMgr:isConnected() and self.wifi_ssid or "Not connected"
-        table.insert(rows, self:popupRow(name or "Connected", nil, nil, GREY))
-    end
-    table.insert(rows, self:popupLine())
-    table.insert(rows, self:popupRow("Networks", self:icon("chevron-right", 12), function() self:showNetworks() end))
-end
-
-function ShelfWidget:buildBatteryPopup(rows)
-    local pd = Device:getPowerDevice()
-    local capacity = pd:getCapacity()
-    local state = pd:isCharging() and "Charging" or (capacity >= 100 and "Full" or "On battery")
-    table.insert(rows, self:popupRow(capacity .. "% · " .. state))
-    table.insert(rows, self:popupLine())
-    table.insert(rows, self:popupRow("Power save", self:switch(Power.saving()),
-        function() Power.setSaving(not Power.saving()) end))
-    table.insert(rows, self:popupLine())
-    table.insert(rows, self:popupRow(Device:hasFrontlight() and "Wi-Fi and light off, slower CPU" or "Wi-Fi off, slower CPU", nil, nil, GREY))
-end
-
--- The clock's card is the kit's (time, date, uptime in a raised card G from the right, as on every Page), painted
--- with the kit; a tap on it does nothing, a tap anywhere else closes it.
-function ShelfWidget:clockCard()
+-- The open card, painted with the kit G from the right under the bar, with a white margin of G left and below that
+-- keeps the covers off it. A tap on a row acts and repaints the card; elsewhere on the card does nothing.
+function ShelfWidget:buildPopup()
     local k = self.kit
     local G = k:px(Kit.G)
-    local w = math.min(self.width - 2 * G, k:px(200))
-    local lines = Page.cardLines({ card = "clock" })
-    local h = G
-    for _, l in ipairs(lines) do h = h + k:lineHeight(l[2]) + G end
-    -- A white margin of G left and below keeps the covers off the card, as on a Page.
+    local lines = self:cardLines()
+    local w, h = Page.cardSize(k, lines, self.width)
     local area = self:kitArea(G + w, h + G, function(bb, x, y)
         bb:paintRect(x, y + k.line, G + w, h + G - k.line, Kit.WHITE)
-        x = x + G
-        k:raised(bb, x, y, w, h)
-        local cy = y + G
-        for _, l in ipairs(lines) do
-            local lh = k:lineHeight(l[2])
-            k:text(bb, k:fit(l[1], l[2], w - 2 * G), l[2], x + G, cy + math.floor(lh * 0.78))
-            cy = cy + lh + G
+        local rects = {}
+        for _, t in ipairs(Page.drawCard(k, bb, x + G, y, w, h, lines)) do
+            if t.tap then
+                rects[#rects + 1] = { r = t.r, tap = function(px, py)
+                    t.tap(px, py)
+                    if self.popup then self:refreshPopup() else self:refresh() end
+                    return true
+                end }
+            end
         end
-        return { { r = { x = x, y = y, w = w, h = h }, tap = function() return true end } }
+        rects[#rects + 1] = { r = { x = x + G, y = y, w = w, h = h }, tap = function() return true end }
+        return rects
     end)
     area.overlap_offset = { self.width - 2 * G - w, self.header_h - self.line_w }
     return area
 end
 
-function ShelfWidget:buildPopup()
-    if self.popup == "clock" then return self:clockCard() end
-    local rows = VerticalGroup:new{ align = "left" }
-    if self.popup == "light" then
-        self:buildLightPopup(rows)
-    elseif self.popup == "wifi" then
-        self:buildWifiPopup(rows)
-    else
-        self:buildBatteryPopup(rows)
-    end
-    local box = FrameContainer:new{ padding = 0, bordersize = self.line_w, color = BLACK, background = WHITE,
-        rows }
-    box.overlap_offset = { self.width - self:px(10) - box:getSize().w, self.header_h - self.line_w }
-    return box
-end
-
 function ShelfWidget:togglePopup(name)
-    if name == "wifi" and self.popup ~= "wifi" then self:readNetworkName() end
     self.popup = self.popup ~= name and name or nil
     self:refreshPopup()
-end
-
-function ShelfWidget:readNetworkName()
-    self.wifi_ssid = nil
-    if not (NetworkMgr:isWifiOn() and NetworkMgr:isConnected()) then return end
-    local network = NetworkMgr:getCurrentNetwork()
-    self.wifi_ssid = network and network.ssid
 end
 
 local function popupBottom(box)
@@ -481,19 +382,6 @@ function ShelfWidget:refreshPopup()
     self:rebuild()
     local h = math.max(old_bottom, popupBottom(self.popup_box), self.header_h)
     UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = 0, w = self.width, h = h })
-end
-
-function ShelfWidget:showNetworks()
-    self.popup = nil
-    self:refresh()
-    local done = function() self:readNetworkName() self:refresh() end
-    if NetworkMgr:isWifiOn() then
-        -- With the long-press flag the scan list is shown even when already connected.
-        NetworkMgr.wifi_toggle_long_press = true
-        NetworkMgr:reconnectOrShowNetworkMenu(done, true)
-    else
-        NetworkMgr:toggleWifiOn(done, true, true)
-    end
 end
 
 -- Covers within 10% of the frame's shape are stretched to fill it; others keep their shape, centred.
@@ -1543,7 +1431,6 @@ function ShelfWidget:toggleWifi()
 end
 
 function ShelfWidget:onNetworkConnected()
-    self:readNetworkName()
     self:refresh()
 end
 

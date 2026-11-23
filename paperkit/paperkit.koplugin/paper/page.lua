@@ -74,6 +74,14 @@ local function uptime()
     return string.format("Up %d h %d min", h, m)
 end
 
+-- Card rows, top to bottom; an app (Shelf) may append its own before painting:
+--   { text, role, color }                          a line of text
+--   { text, role, toggle = on, tap = fn }          a label with a slide toggle; the whole row taps
+--   { text, role, chevron = true, tap = fn }       a label with a chevron; opens something
+--   { bar = frac, icon = name, set = fn(frac) }    a ticked bar (icon before it); tap or drag sets it
+--   { switch = items, chosen = i, pick = fn(i) }   a kit switch, for states that exclude each other
+--   { buttons = { { label, tap }, ... } }          accent buttons sharing the row
+-- Handlers only change state; the page repaints after them (async ones call self:refresh() when done).
 function Page:cardLines()
     local name = self.card
     if name == "clock" then
@@ -81,12 +89,35 @@ function Page:cardLines()
         return { { os.date(twelve and "%I:%M %p" or "%H:%M"):gsub("^0", ""), "title" },
             { os.date("%A %d %B"):gsub(" 0", " "), "subtitle" }, uptime() and { uptime(), "small" } or nil }
     elseif name == "wifi" then
+        local on = NetworkMgr:isWifiOn()
         local state = "Off"
-        if NetworkMgr:isWifiOn() then
+        if on then
             local net = NetworkMgr:isConnected() and NetworkMgr:getCurrentNetwork()
             state = net and net.ssid or "Not connected"
         end
-        return { { "Wi-Fi", "subtitle", toggle = NetworkMgr:isWifiOn() }, { state, "normal" } }
+        local done = function() self:refresh() end
+        local lines = { { "Wi-Fi", "subtitle", toggle = on,
+            tap = Device:hasWifiToggle() and function() Page.toggleWifi(done) end or nil }, { state, "normal" } }
+        if Device:hasWifiToggle() then
+            lines[#lines + 1] = { "Networks", "normal", chevron = true, tap = function()
+                self:toggleCard("wifi")
+                Page.showNetworks(done)
+            end }
+        end
+        return lines
+    elseif name == "light" then
+        local pd = Device:getPowerDevice()
+        local lines = { { bar = pd:frontlightIntensity() / pd.fl_max, icon = "sun", set = function(f)
+            local v = math.floor(f * pd.fl_max + 0.5)
+            if v <= pd.fl_min then pd:turnOffFrontlight() return end
+            pd:setIntensity(v)
+            if pd:isFrontlightOff() then pd:turnOnFrontlight() end
+        end } }
+        if Device:hasNaturalLight() then
+            lines[2] = { bar = pd:frontlightWarmth() / 100, icon = "temperature",
+                set = function(f) pd:setWarmth(math.floor(f * 100 + 0.5)) end }
+        end
+        return lines
     end
     local pd = Device:getPowerDevice()
     local charging = pd:isCharging()
@@ -95,40 +126,100 @@ function Page:cardLines()
     return { { capacity .. "%", "title" }, { state, "subtitle" }, { bar = capacity / 100 } }
 end
 
+local TOGGLE_H, CONTROL_H = 26, 36
+
+local function rowHeight(k, l)
+    if l.bar then return k:px(Kit.BAR_H) end
+    if l.toggle ~= nil then return k:px(TOGGLE_H) end
+    if l.switch then return k:px(CONTROL_H + Kit.SHADOW) end
+    if l.buttons or l.chevron then return k:px(CONTROL_H) end
+    return k:lineHeight(l[2])
+end
+
+-- The card's width and height for these rows on a screen W wide: 200 units, wider when a switch's words need it.
+function Page.cardSize(k, lines, W)
+    local G = k:px(Kit.G)
+    local h, w = G, k:px(200)
+    for _, l in ipairs(lines) do
+        h = h + rowHeight(k, l) + G
+        if l.switch then
+            local widest = 0
+            for _, it in ipairs(l.switch) do
+                if type(it) == "table" then widest = math.max(widest, k:textWidth(it.label, "subtitle")) end
+            end
+            w = math.max(w, 2 * G + #l.switch * (widest + G))
+        end
+    end
+    return math.min(W - 2 * G, w), h
+end
+
+-- Paints the raised card at x, y (w, h from cardSize) and returns its tap targets: { r, tap(x, y) } and, on bars,
+-- drag(x). Every row's target spans the card's width and the gaps around it, so it is never under the touch size.
+function Page.drawCard(k, bb, x, y, w, h, lines)
+    local G = k:px(Kit.G)
+    k:raised(bb, x, y, w, h)
+    local hits = {}
+    local cy = y + G
+    for i, l in ipairs(lines) do
+        local rh = rowHeight(k, l)
+        local row = { x = x, y = cy - math.floor(G / 2), w = w, h = rh + G }
+        if l.bar then
+            local bx = x + G
+            if l.icon then
+                local ic = k:px(20)
+                k:icon(bb, l.icon, bx, cy + math.floor((rh - ic) / 2), ic)
+                bx = bx + ic + k:px(8)
+            end
+            local bw = x + w - G - bx
+            k:bar(bb, bx, cy, bw, l.bar, 10)
+            if l.set then
+                local function frac(px) return math.max(0, math.min(1, (px - bx) / bw)) end
+                hits[#hits + 1] = { id = "card" .. i, r = row, drag = function(px) l.set(frac(px)) end,
+                    tap = function(px) l.set(frac(px)) end }
+            end
+        elseif l.switch then
+            local rects = k:switch(bb, x + G, cy, w - 2 * G, k:px(CONTROL_H), l.switch, l.chosen)
+            for j, r in ipairs(rects) do
+                hits[#hits + 1] = { r = { x = r.x, y = row.y, w = r.w, h = row.h }, tap = function() l.pick(j) end }
+            end
+        elseif l.buttons then
+            local n, gap = #l.buttons, G
+            local bw = math.floor((w - 2 * G - (n - 1) * gap) / n)
+            for j, b in ipairs(l.buttons) do
+                local r = k:accent(bb, x + G + (j - 1) * (bw + gap), cy, bw, rh, b[1])
+                hits[#hits + 1] = { r = { x = r.x, y = row.y, w = r.w, h = row.h }, tap = b[2] }
+            end
+        else
+            local right = 0
+            if l.toggle ~= nil then
+                right = k:px(52) + G
+                k:toggle(bb, x + w - G - k:px(52), cy, l.toggle)
+            elseif l.chevron then
+                local ic = k:px(20)
+                right = ic + G
+                k:icon(bb, "chevron-right", x + w - G - ic, cy + math.floor((rh - ic) / 2), ic)
+            end
+            local lh = k:lineHeight(l[2])
+            local base = l.toggle ~= nil and cy + rh - k:px(6) or cy + math.floor((rh - lh) / 2 + lh * 0.78)
+            k:text(bb, k:fit(l[1], l[2], w - 2 * G - right), l[2], x + G, base, nil, l.color)
+            if l.tap then hits[#hits + 1] = { r = row, tap = l.tap } end
+        end
+        cy = cy + rh + G
+    end
+    return hits
+end
+
 function Page:paintCard(bb)
     local k = self.kit
     local G, W, H = k:px(Kit.G), self.dimen.w, self.dimen.h
-    local w = math.min(W - 2 * G, k:px(200))
-    local x, y = W - G - w, k:px(Kit.TOPBAR) - k.line
     local lines = self:cardLines()
-    local h = G
-    for _, l in ipairs(lines) do
-        h = h + (l.bar and k:px(Kit.BAR_H) or l.toggle ~= nil and k:px(26) or k:lineHeight(l[2])) + G
-    end
+    local w, h = Page.cardSize(k, lines, W)
+    local x, y = W - G - w, k:px(Kit.TOPBAR) - k.line
     local noop = function() end
     self:target({ x = 0, y = 0, w = W, h = H }, function() self.card = nil end, noop)
     self:target({ x = x, y = y, w = w, h = h }, noop, noop)
     bb:paintRect(x - G, y + k.line, w + G, h + G, Kit.WHITE)
-    k:raised(bb, x, y, w, h)
-    local cy = y + G
-    for _, l in ipairs(lines) do
-        if l.bar then
-            k:bar(bb, x + G, cy, w - 2 * G, l.bar, 10)
-            cy = cy + k:px(Kit.BAR_H) + G
-        elseif l.toggle ~= nil then
-            local th = k:px(26)
-            k:text(bb, l[1], l[2], x + G, cy + th - k:px(6))
-            local tr = k:toggle(bb, x + w - G - k:px(52), cy, l.toggle)
-            if Device:hasWifiToggle() then
-                self:target({ x = x, y = cy - math.floor(G / 2), w = w, h = tr.h + G }, function() self:toggleWifi() end)
-            end
-            cy = cy + th + G
-        else
-            local lh = k:lineHeight(l[2])
-            k:text(bb, k:fit(l[1], l[2], w - 2 * G), l[2], x + G, cy + math.floor(lh * 0.78))
-            cy = cy + lh + G
-        end
-    end
+    for _, t in ipairs(Page.drawCard(k, bb, x, y, w, h, lines)) do table.insert(self.hits, t) end
 end
 
 function Page:onBack() self:close() end
@@ -148,10 +239,19 @@ function Page:refresh()
     self:inputRefresh()
 end
 
-function Page:toggleWifi()
+function Page.toggleWifi(done)
     if not Device:hasWifiToggle() then return end
-    local done = function() self:refresh() end
     if NetworkMgr:isWifiOn() then NetworkMgr:disableWifi(done, true) else NetworkMgr:enableWifi(done, true) end
+end
+
+-- KOReader's network list (its scan, shown even when already connected); turns Wi-Fi on first when it is off.
+function Page.showNetworks(done)
+    if NetworkMgr:isWifiOn() then
+        NetworkMgr.wifi_toggle_long_press = true
+        NetworkMgr:reconnectOrShowNetworkMenu(done, true)
+    else
+        NetworkMgr:toggleWifiOn(done, true, true)
+    end
 end
 
 function Page:scheduleClock()

@@ -117,23 +117,47 @@ function Kit:wrap(bb, str, role, x, baseline, w, lines, anchor, color)
 end
 
 -- A picture file fitted inside w x h, centred. Scaled copies are kept (a small cache), so repaints are cheap.
+-- hasImage tells whether it is decoded yet, so a page can paint frames first and decode afterwards (picture grids).
 local IMAGE_CACHE = 48
-function Kit:image(bb, file, x, y, w, h)
+function Kit:hasImage(file, w, h)
+    return self.images ~= nil and self.images[file .. "|" .. w .. "x" .. h] ~= nil
+end
+
+function Kit:loadImage(file, w, h)
     self.images = self.images or { n = 0 }
     local key = file .. "|" .. w .. "x" .. h
     local img = self.images[key]
-    if not img then
-        if self.images.n >= IMAGE_CACHE then
-            for k, v in pairs(self.images) do if k ~= "n" then v:free() end end
-            self.images = { n = 0 }
-        end
-        img = ImageWidget:new{ file = file, width = w, height = h, scale_factor = 0, file_do_cache = false }
-        self.images[key] = img
-        self.images.n = self.images.n + 1
+    if img then return img end
+    if self.images.n >= IMAGE_CACHE then
+        for k, v in pairs(self.images) do if k ~= "n" then v:free() end end
+        self.images = { n = 0 }
     end
+    img = ImageWidget:new{ file = file, width = w, height = h, scale_factor = 0, file_do_cache = false }
+    img:getSize()
+    self.images[key] = img
+    self.images.n = self.images.n + 1
+    return img
+end
+
+function Kit:image(bb, file, x, y, w, h)
+    local img = self:loadImage(file, w, h)
     local size = img:getSize()
     img:paintTo(bb, x + math.floor((w - size.w) / 2), y + math.floor((h - size.h) / 2))
     return size
+end
+
+-- A pager: the label ("2 / 5") centred in x..x+w with chevron icon buttons either side, dotted at an end so it says
+-- where it can't go. Returns the previous and next rects (nil at the ends) and the left edge of the left chevron.
+function Kit:pager(bb, x, y, w, h, label, first, last)
+    local G, s, bs = self:px(Kit.G), self:px(20), self:px(Kit.TOUCH)
+    local base = y + math.floor(h / 2 + self:px(Kit.SIZES.normal * 0.35))
+    local lw = self:text(bb, label, "normal", x + math.floor(w / 2), base, "middle")
+    local lx = x + math.floor((w - lw) / 2) - G - s
+    local rx = x + math.floor((w + lw) / 2) + G
+    local sy = y + math.floor((h - bs) / 2)
+    local prev = self:iconButton(bb, lx + s - bs, sy, bs, bs, "chevron-left", false, first)
+    local nxt = self:iconButton(bb, rx, sy, bs, bs, "chevron-right", false, last)
+    return not first and prev or nil, not last and nxt or nil, lx
 end
 
 function Kit:freeImages()

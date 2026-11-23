@@ -7,7 +7,6 @@ local Blitbuffer = require("ffi/blitbuffer")
 local GestureRange = require("ui/gesturerange")
 local ImageWidget = require("ui/widget/imagewidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local PathChooser = require("ui/widget/pathchooser")
 local bit = require("bit")
 local Device = require("device")
 local DocSettings = require("docsettings")
@@ -329,32 +328,29 @@ function SleepQuote:open()
     for _, w in ipairs(UIManager._window_stack) do
         if w.widget.is_sleepquote_settings then return end
     end
+    -- The picker (picker.lua): the eye, then pictures under Home and in the current picture's folder.
     local function chooseFile(page)
         local custom = G_reader_settings:readSetting(PICTURE_FILE_KEY)
-        local function choose(path)
-            G_reader_settings:saveSetting(PICTURE_FILE_KEY, path)
-            G_reader_settings:makeTrue(PICTURE_KEY)
-            G_reader_settings:flush()
-            page:refresh()
-        end
-        UIManager:show(PathChooser:new{
-            title = _("Sleep picture"),
-            -- KOReader's chooser wants a long press on files; a tap picks the picture here.
-            onMenuSelect = function(chooser, item)
-                if lfs.attributes(item.path, "mode") ~= "file" then
-                    return PathChooser.onMenuSelect(chooser, item)
+        local home = G_reader_settings:readSetting("home_dir") or Device.home_dir or "/"
+        local roots = { { home, true } }
+        local folder = custom and custom:match("^(.*)/")
+        if folder and folder:sub(1, #home) ~= home then table.insert(roots, 1, { folder, false }) end
+        UIManager:show(dofile(DIR .. "picker.lua"):new{
+            default_file = DIR .. "eye.png",
+            current = custom,
+            roots = roots,
+            is_image = isImage,
+            on_pick = function(path)
+                if path then
+                    G_reader_settings:saveSetting(PICTURE_FILE_KEY, path)
+                else
+                    G_reader_settings:delSetting(PICTURE_FILE_KEY)
                 end
-                UIManager:close(chooser)
-                choose(item.path)
-                return true
+                G_reader_settings:makeTrue(PICTURE_KEY)
+                G_reader_settings:flush()
+                page:refresh()
             end,
-            select_directory = false,
-            select_file = true,
-            detailed_file_info = false,
-            file_filter = isImage,
-            path = custom and custom:match("^(.*)/") or G_reader_settings:readSetting("home_dir") or Device.home_dir or "/",
-            onConfirm = choose,
-        })
+        }, "ui")
     end
     UIManager:show(dofile(DIR .. "settings.lua"):new{
         keys = { enabled = ENABLED_KEY, picture = PICTURE_KEY, highlight = HIGHLIGHT_KEY, battery = BATTERY_KEY },

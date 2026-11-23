@@ -314,20 +314,12 @@ function Browser:paintFooter(bb, y)
     local h = self:footerH()
     bb:paintRect(0, y, W, k.line, Kit.BLACK)
     local base = y + math.floor(h / 2 + k:px(Kit.SIZES.normal * 0.35))
-    local s = k:px(20)
     local paging = self.paging
     local label = paging.page .. " / " .. paging.count .. (self.next_page and "+" or "")
-    local lw = k:text(bb, label, "normal", math.floor(W / 2), base, "middle")
-    local lx = math.floor((W - lw) / 2) - G - s
-    local rx = math.floor((W + lw) / 2) + G
-    local bs = k:px(Kit.TOUCH)
-    local sy = y + math.floor((h - bs) / 2)
-    -- Dotted (disabled) at either end, so the pager says where it can't go.
     local first, last = paging.page <= 1, paging.page >= paging.count and not self.next_page
-    local prev = k:iconButton(bb, lx + s - bs, sy, bs, bs, "chevron-left", false, first)
-    local nxt = k:iconButton(bb, rx, sy, bs, bs, "chevron-right", false, last)
-    if not first then self:target(prev, function() self:turn(-1) end) end
-    if not last then self:target(nxt, function() self:turn(1) end) end
+    local prev, nxt, lx = k:pager(bb, 0, y, W, h, label, first, last)
+    if prev then self:target(prev, function() self:turn(-1) end) end
+    if nxt then self:target(nxt, function() self:turn(1) end) end
     local side = lx - 3 * G
     local status = self:statusText()
     if status then

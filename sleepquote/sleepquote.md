@@ -33,8 +33,11 @@ space to the others. Works on any KOReader device; the battery hides itself wher
 
 ## Settings
 - Shelf Apps tile "Sleep" (moon) opens a paper-kit Page (`settings.lua`: slide toggles for On, Picture, Highlight, Battery; Choose picture (kit accent with the picture's name as its small second line) and Reset as flat accent buttons; Preview, the one raised button, at the bottom; a right swipe closes). Contents: On, Preview (the next sleep screen; tap to close), Picture,
-  Choose… (file picker from Home, images only; a tap
-  picks, where KOReader's chooser wants a long press), Reset (back to the eye, shown only with a custom picture),
+  Choose… (`picker.lua`, a paper Page: the eye first, then every picture under Home, 4 levels, skipping dot folders and
+  `.sdr`, plus the current picture's folder when it is outside Home; 4 across with names under them, the current one's
+  name inverted, opens on its page; a tap picks and closes; swipes or the kit pager turn pages; frames paint at once and
+  the page's thumbnails decode on the next tick in one repaint, cached while open; an undecodable file shows "?" and is
+  logged), Reset (back to the eye, shown only with a custom picture),
   Highlight, Battery. Keys: `sleepquote_enabled`, `sleepquote_picture`, `sleepquote_picture_file`,
   `sleepquote_highlight`, `sleepquote_battery`; switches are on by default.
 - Menu: Settings > Screen > "Sleep screen" (the On switch).
