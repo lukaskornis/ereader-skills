@@ -67,7 +67,7 @@ cmd_start() {
     # -j launches hidden and -g keeps focus where it is; the window is then hidden from inside (below).
     open -j -g -a "$APP" --stdout "$LOG" --stderr "$LOG" \
         --env KO_HOME="$DATA" --env EMULATE_READER_W=351 --env EMULATE_READER_H=468 \
-        --env EMULATE_READER_DPI=300 --env EMULATE_BW_SCREEN=1 ${EMU_BB8:+--env EMULATE_BB_TYPE=BB8}
+        --env EMULATE_READER_DPI=300 --env EMULATE_BW_SCREEN=1 --env EMULATE_BB_TYPE=BB8
     wait_for "$READY" 1500 || die "KOReader did not come up in 30 s (emu log)"
     echo started
 }

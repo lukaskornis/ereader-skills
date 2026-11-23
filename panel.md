@@ -3,7 +3,6 @@
 Screenshots read the framebuffer, which is always perfect, so trails and ghosts were invisible to every tool. `panel.lua` keeps a second 8-bit image, the panel, that refreshes reach the way they reach a real e-ink panel. Emulator only.
 
 ## Use
-- `EMU_BB8=1 emu restart` first: Glow's kit only drives refreshes itself on an 8-bit screen (otherwise it falls back to plain fast refreshes). In that mode the screen is 1408 px wide, so rows are whole 8-byte words like the reader's padded stride.
 - `emu panel on`, then drive the app; `emu panel shot [OUT]` writes what the panel shows, `emu panel residue` counts panel pixels still wrong, `emu panel off` unhooks.
 - In tests: `local sim = dofile(EMU_HERE .. "/panel.lua").attach()`, then `sim.residue()`, `sim.shot(path)`, `sim.stats` (a2, ui, flash, over: refreshes sent over pixels still updating), `sim.detach()`. Under `replay.lua`'s clock the panel follows virtual time.
 
