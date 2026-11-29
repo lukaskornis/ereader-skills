@@ -13,7 +13,7 @@ local _ = require("gettext")
 
 local EAGER = {
     shelf = true, claudechat = true, wordsearch = true, typewriter = true, sleepquote = true, SSH = true,
-    statistics = true, autosuspend = true, autostandby = true, gestures = true, glow = true,
+    statistics = true, autosuspend = true, autostandby = true, gestures = true, glow = true, pdfepub = true,
 }
 
 local function upvalue(fn, wanted)

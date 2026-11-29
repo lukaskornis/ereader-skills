@@ -18,6 +18,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |
 | `claudechat/claudechat.md` | Claude chat on the reader: Mac relay on the subscription, chats as books, steering links, ask about selected text |
 | `wordsearch/wordsearch.md` | The Word search plugin: four board sizes, swipe-to-snap, saved board, Mac logic test |
+| `pdfepub/pdfepub.md` | Convert to EPUB: long-press a text PDF to get a reflowable EPUB (kepub on Kobo), Mac logic test |
 | `shelf/shelf.md` | The Shelf plugin: library home screen with covers, tiles or names |
 | `patch-cpu-performance.lua` | KOReader user patch, installed as `patches/2-cpu-performance.lua` on Kobo and Kindle: full CPU clock on touch, lowest clock 1 s after the last input (userspace governor), with a Settings > Device > Full CPU speed on touch toggle (off: interactive on Kobo, ondemand on Kindle); skipped without a writable governor |
 | `patch-lazy-plugins.lua` | KOReader user patch, installed as `patches/2-lazy-plugins.lua`: only the plugins you use at start load; the rest show under More tools and load on first use |
