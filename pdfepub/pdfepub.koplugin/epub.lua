@@ -14,10 +14,38 @@ p { margin: 0; text-indent: 1.2em; text-align: justify; }
 h1, h2 { text-align: center; margin: 1.5em 0 1em; page-break-after: avoid; }
 h1 { font-size: 1.5em; }
 h2 { font-size: 1.2em; }
-h1 + p, h2 + p { text-indent: 0; }
+h3 { font-size: 1em; margin: 1.2em 0 0.4em; page-break-after: avoid; }
+h1 + p, h2 + p, h3 + p { text-indent: 0; }
+.center { text-align: center; text-indent: 0; }
+p.epigraph { text-align: center; text-indent: 0; margin: 6em 1.5em; page-break-before: always; page-break-after: always; }
+div.fig { text-align: center; text-indent: 0; margin: 0.8em 0; }
+div.fig img { max-width: 100%; }
+div.page { text-align: center; text-indent: 0; page-break-before: always; page-break-after: always; }
+div.page img { width: 100%; }
 ]]
 
 local function chapterFile(i) return string.format("ch%03d.xhtml", i) end
+
+local MEDIA = { png = "image/png", jpg = "image/jpeg", jpeg = "image/jpeg" }
+
+-- Runs as inline markup. Headings are bold already, so their bold runs stay plain.
+local function inline(block)
+    local heading = block.kind:match("^h%d$") ~= nil
+    local out = {}
+    for _, run in ipairs(block.runs or { { text = block.text } }) do
+        local text = E.escape(run.text)
+        if run.italic then text = "<i>" .. text .. "</i>" end
+        if run.bold and not heading then text = "<b>" .. text .. "</b>" end
+        out[#out + 1] = text
+    end
+    return table.concat(out)
+end
+
+local function figureXhtml(block)
+    local style = block.width and block.width < 1 and string.format(' style="width:%d%%"', math.floor(block.width * 100 + 0.5)) or ""
+    return string.format('<div class="%s"><img src="%s" alt=""%s/></div>', block.picture and "page" or "fig",
+        E.escape(block.src), style)
+end
 
 -- kepub: Kobo's own reader tracks position by koboSpan ids, one per paragraph here.
 local function chapterXhtml(chapter, kepub)
@@ -30,12 +58,19 @@ local function chapterXhtml(chapter, kepub)
         '<body>',
     }
     for i, block in ipairs(chapter.blocks) do
-        local text = E.escape(block.text)
-        if kepub then
-            text = string.format('<span class="koboSpan" id="kobo.%d.%d">%s</span>', i, 1, text)
+        if block.kind == "img" then
+            out[#out + 1] = figureXhtml(block)
+        else
+            local text = inline(block)
+            if kepub then
+                text = string.format('<span class="koboSpan" id="kobo.%d.%d">%s</span>', i, 1, text)
+            end
+            local tag = block.kind == "quote" and "p" or block.kind
+            local class = block.kind == "quote" and "epigraph" or block.center and "center"
+            local attrs = (class and ' class="' .. class .. '"' or "")
+                .. (block.size and string.format(' style="font-size:%sem"', block.size) or "")
+            out[#out + 1] = string.format("<%s%s>%s</%s>", tag, attrs, text, tag)
         end
-        local tag = block.kind
-        out[#out + 1] = string.format("<%s>%s</%s>", tag, text, tag)
     end
     out[#out + 1] = "</body></html>"
     return table.concat(out, "\n")
@@ -58,6 +93,12 @@ function E.files(book, chapters, kepub)
     }
     local manifest, spine, nav, ncx = {}, {}, {}, {}
     for i, chapter in ipairs(chapters) do
+        for k, block in ipairs(chapter.blocks) do
+            if block.kind == "img" then
+                manifest[#manifest + 1] = string.format('<item id="i%d_%d" href="%s" media-type="%s"/>', i, k,
+                    E.escape(block.src), MEDIA[block.src:match("%.(%w+)$"):lower()] or "image/png")
+            end
+        end
         local file = chapterFile(i)
         files[#files + 1] = { name = "OEBPS/" .. file, content = chapterXhtml(chapter, kepub) }
         manifest[#manifest + 1] = string.format('<item id="c%d" href="%s" media-type="application/xhtml+xml"/>', i, file)
