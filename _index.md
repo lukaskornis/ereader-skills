@@ -23,6 +23,7 @@ Make an old e-reader fast and modern with KOReader, then develop and test on it 
 | `koboot/koboot.md` | Kobo boots straight into KOReader (tap to stay in Nickel): udev hook, crash guard, skip flag, recovery |
 | `claudechat/claudechat.md` | Claude chat on the reader: Mac relay on the subscription, chats as books, steering links, ask about selected text |
 | `wordsearch/wordsearch.md` | The Word search plugin: four board sizes, swipe-to-snap, saved board, Mac logic test |
+| `pdfepub/pdfepub.md` | Convert to EPUB: long-press a text PDF to get a reflowable EPUB (kepub on Kobo), Mac logic test |
 | `shelf/shelf.md` | The Shelf plugin: library home screen with covers, tiles or names |
 | `books/books.md` | The Books plugin: search and browse public-domain books (Project Gutenberg through Gutendex) as covers or a list, sort and language, one-tap EPUB download into Books, cached covers and pages, Mac logic test |
 | `sleepquote/sleepquote.md` | The Sleep screen plugin: picture (eye by default or a chosen one), battery percent and a balanced pick of highlights from recent books; Shelf Sleep tile |
