@@ -1060,8 +1060,21 @@ function ShelfWidget:heldActions()
         { icon = "check", on = finished, tap = function() self:setFinished(book, not finished) end },
         { icon = "restore", disabled = not opened, confirm = "reset", tap = opened and ask("reset") or nil },
         { icon = "trash", confirm = "delete", tap = ask("delete") },
-        { icon = "x", cover_only = true, tap = function() self:dropHeld() end },
+        -- A PDF with text gets Convert to EPUB (pdfepub plugin) in the close square; a tap outside still closes.
+        self:convertAction(book) or { icon = "x", cover_only = true, tap = function() self:dropHeld() end },
     }
+end
+
+function ShelfWidget:convertAction(book)
+    local pdfepub = self.ui.pdfepub
+    if not pdfepub or not pdfepub.canConvert(book.path) then return nil end
+    return { icon = "book-download", tap = function()
+        self:dropHeld()
+        pdfepub:convert(book.path, function()
+            self:reload()
+            UIManager:setDirty(self, "ui")
+        end)
+    end }
 end
 
 local CONFIRM = {
@@ -1104,7 +1117,7 @@ function ShelfWidget:paintHeld(bb)
             elseif a.confirm == held.confirm then
                 k:iconButton(bb, sx, sy, side, side, a.icon, true)
                 add(cell, doConfirm)
-            elseif a.icon == "x" then
+            elseif i == #actions then -- the last square cancels a confirm
                 k:iconButton(bb, sx, sy, side, side, "x")
                 add(cell, keep)
             end
