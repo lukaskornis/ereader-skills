@@ -2,7 +2,7 @@
 """Mac-side LocalSend peer for end-to-end checks against a reader.
 
   python3 localsend/lstest.py discover [IP]       # announce; print the device (at IP) that registers back
-  python3 localsend/lstest.py send IP FILE        # send FILE to the reader at IP, like the LocalSend app
+  python3 localsend/lstest.py send IP FILE [--chunked]  # send FILE to the reader at IP, like the LocalSend app
   python3 localsend/lstest.py receive [SECONDS]   # act as a LocalSend receiver; save what arrives to /tmp/lstest-in
 Plain HTTP, stdlib only. Returns as soon as the expected message arrives.
 """
@@ -94,7 +94,9 @@ def main():
         if code != 200:
             sys.exit(1)
         r = json.loads(body)
-        code, _ = post(f"{base}/upload?sessionId={r['sessionId']}&fileId=f1&token={r['files']['f1']}", data,
+        # --chunked streams the body without Content-Length, as the LocalSend app does.
+        body = (data[i:i + 65536] for i in range(0, len(data), 65536)) if "--chunked" in sys.argv else data
+        code, _ = post(f"{base}/upload?sessionId={r['sessionId']}&fileId=f1&token={r['files']['f1']}", body,
                        "application/octet-stream")
         print("upload", code)
         sys.exit(0 if code == 200 else 1)

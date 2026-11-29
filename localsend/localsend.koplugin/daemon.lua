@@ -175,24 +175,53 @@ end
 
 local state = L.newState()
 
-local function receiveFile(client, f, length)
+-- Yields the request body in pieces, by Content-Length or chunked (the LocalSend app streams files chunked).
+local function bodyPieces(client, length, chunked)
+    local function take(n)
+        while n > 0 do
+            local piece, err, partial = client:receive(math.min(65536, n))
+            piece = piece or partial
+            if piece and #piece > 0 then
+                n = n - #piece
+                coroutine.yield(piece)
+            end
+            if err then return false end
+        end
+        return true
+    end
+    return coroutine.wrap(function()
+        if not chunked then
+            take(length)
+            return
+        end
+        while true do
+            local size = tonumber(((client:receive("*l")) or ""):match("^%x+") or "", 16)
+            if not size then return end
+            if size == 0 then
+                repeat local trailer = client:receive("*l") until not trailer or trailer == ""
+                return
+            end
+            if not take(size) then return end
+            client:receive("*l")
+        end
+    end)
+end
+
+local function receiveFile(client, f, length, chunked)
     local part = cfg.inbox .. "/.localsend.part"
     local out = io.open(part, "wb")
     if not out then return 500 end
     local got = 0
-    while got < length do
-        local chunk, err, partial = client:receive(math.min(65536, length - got))
-        chunk = chunk or partial
-        if chunk and #chunk > 0 then
-            out:write(chunk)
-            got = got + #chunk
-        end
-        if err then break end
+    for piece in bodyPieces(client, length, chunked) do
+        out:write(piece)
+        got = got + #piece
     end
     out:close()
-    if got ~= length then
+    -- The size the sender declared in prepare-upload is the truth; anything else is a cut transfer.
+    if got ~= f.size then
+        io.stderr:write(string.format("localsend: %s got %d of %d bytes\n", f.name, got, f.size))
         os.remove(part)
-        return nil
+        return 400
     end
     local name = L.uniqueName(f.name, function(n) return exists(cfg.inbox .. "/" .. n) end)
     if not name or not os.rename(part, cfg.inbox .. "/" .. name) then
@@ -210,18 +239,20 @@ local function serve(client)
     local ip = client:getpeername()
     local method, path, query = L.requestLine(client:receive("*l"))
     if not method then return end
-    local length = 0
+    local length, chunked = 0, false
     while true do
         local line = client:receive("*l")
         if not line or line == "" then break end
-        local n = line:lower():match("^content%-length:%s*(%d+)")
+        line = line:lower()
+        local n = line:match("^content%-length:%s*(%d+)")
         if n then length = tonumber(n) end
+        if line:match("^transfer%-encoding:.*chunked") then chunked = true end
     end
     if path == "/api/localsend/v2/upload" and method == "POST" then
         local status, f = L.upload(state, query, ip, os.time())
         if status ~= 200 then return respond(client, status) end
         f.sender = state.session.sender
-        local result = receiveFile(client, f, length)
+        local result = receiveFile(client, f, length, chunked)
         if result then respond(client, result) end
         return
     end

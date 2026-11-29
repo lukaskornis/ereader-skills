@@ -17,6 +17,7 @@ Books move between the reader and anything on the same Wi-Fi running the LocalSe
 - Must load at start: listed in `patch-lazy-plugins.lua`'s EAGER.
 
 ## Status
+- 2026-11-29: the phone app uploads chunked with no Content-Length; read as 0 bytes, files landed empty. Now chunked bodies are read and a file whose size differs from prepare-upload is dropped (400). Both modes md5-checked from the Mac stand-in (`send --chunked`).
 - 2026-11-29, Kobo Aura ONE: discovery both ways (the Mac stand-in and a Samsung phone's LocalSend app, https, showed up in the reader's peers), Mac → Kobo upload (468 KB in 0.4 s, md5 equal, both toasts), Kobo → Mac upload (md5 equal).
 - Unverified: sending to an https LocalSend app (phone or PC), the Send dialog UI, Kindle (iptables, multicast).
 - Wi-Fi auto-off turns Wi-Fi off after 2 idle minutes, which also takes the reader off LocalSend until Wi-Fi is on again.
