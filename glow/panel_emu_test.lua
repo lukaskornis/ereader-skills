@@ -12,9 +12,13 @@ UIManager:forceRePaint()
 local advance, restore = R.clock()
 advance(1)
 local sim = dofile(EMU_HERE .. "/panel.lua").attach()
+-- bar-drag-spots: a drag whose touching frame boxes collided on the driver's 16 px rounding (white and black
+-- spots in the fill, 2026-11-23).
 local ok, err = pcall(function()
-    R.play(R.load(EMU_HERE .. "/glow/replays/colour-bar-slow.jsonl"), advance)
-    advance(2)
+    for _, f in ipairs{ "colour-bar-slow", "bar-drag-spots" } do
+        R.play(R.load(EMU_HERE .. "/glow/replays/" .. f .. ".jsonl"), advance)
+        advance(2)
+    end
 end)
 local residue = sim.residue()
 local s = sim.stats

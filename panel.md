@@ -10,6 +10,7 @@ Screenshots read the framebuffer, which is always perfect, so trails and ghosts 
 - Hooks the screen's refresh `...Imp` methods (UIManager and the kit both end there); nested Imp calls are one refresh. A2 and fast are A2; UI and partial are UI; flash and full are flash.
 - A refresh snapshots its rect at once and lands on the panel when its waveform time ends: A2 165 ms, 360 ms when the panel idled over 1 s, UI 300, flash 300 (Aura One probe, `koreader-redraw.md`).
 - A2 maps greys to black or white and keeps 20% of the old value; UI keeps 6% (a light ghost); flash keeps nothing.
+- Rects are rounded out to 16 px for that check, as the driver does: a refresh touching a live one collides (Lukas's slider spots, 2026-11-23).
 - Pixels a refresh covers while an earlier one is still updating are dropped from it: they keep stale content, like the panel's trails.
 - Residue: pixels more than 40 grey levels off the framebuffer. A UI ghost stays under it; A2 over grey text and dropped pixels do not.
 

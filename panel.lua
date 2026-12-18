@@ -15,6 +15,8 @@ Panel.KEEP = { a2 = 0.2, ui = 0.06, flash = 0 }
 -- Panel pixels further than this from the framebuffer count as residue; a UI ghost stays under it.
 Panel.THRESHOLD = 40
 local IDLE_MS = 1000
+-- Kobo drivers round refresh rects out to this many pixels (framebuffer_mxcfb alignment_constraint).
+Panel.ALIGN = 16
 
 -- Which waveform each refresh implementation stands for; nested Imp calls (they chain) are ignored.
 local WAVES = {
@@ -83,8 +85,12 @@ function Panel.attach()
         if w <= 0 or h <= 0 then return end
         local now = settle()
         local op = { wave = wave, x = x, y = y, w = w, h = h, img = grey(fb, x, y, w, h), busy = {} }
+        -- The driver rounds rects out to ALIGN, so a refresh that only touches a live one still hits its pixels.
+        local x0, y0 = x - x % Panel.ALIGN, y - y % Panel.ALIGN
+        local wide = { x = x0, y = y0, w = math.ceil((x + w) / Panel.ALIGN) * Panel.ALIGN - x0,
+            h = math.ceil((y + h) / Panel.ALIGN) * Panel.ALIGN - y0 }
         for _, p in ipairs(pending) do
-            local o = overlap(p, op)
+            local o = overlap(p, wide)
             if o then table.insert(op.busy, o); stats.over = stats.over + 1 end
         end
         local dur = (wave == "a2" and now - last_end > IDLE_MS) and Panel.MS.wake or Panel.MS[wave]

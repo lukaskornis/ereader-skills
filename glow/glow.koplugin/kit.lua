@@ -274,6 +274,9 @@ local GREY_S = 0.4
 local LIVE_MS = { a2 = 200, ui = 350, flash = 600 }
 -- The first refresh after the panel idles also powers it up (A2 measured 326 ms).
 local WAKE_MS, IDLE_MS = 150, 1000
+-- The driver rounds refresh rects out (up to 16 px), so a box that only touches a live one still lands on its
+-- updating pixels: a slider drag's frame-by-frame boxes left white and black spots in the fill. Touching counts.
+local NEAR = 16
 -- Smear map: every refresh adds to the 32 px cells it covers (A2 leaves more residue than UI); a cell over
 -- SMEAR_FLASH is flashed clean at the next rest point (lift, page switch), the rest stay unflashed.
 local CELL = 32
@@ -415,7 +418,7 @@ function Kit.Input:inputSend(b, kind)
         local l = live[i]
         if l.till <= now then
             table.remove(live, i)
-        elseif b.x < l.x + l.w and l.x < b.x + b.w and b.y < l.y + l.h and l.y < b.y + b.h then
+        elseif b.x < l.x + l.w + NEAR and l.x < b.x + b.w + NEAR and b.y < l.y + l.h + NEAR and l.y < b.y + b.h + NEAR then
             free = math.max(free or 0, l.till)
         end
     end
