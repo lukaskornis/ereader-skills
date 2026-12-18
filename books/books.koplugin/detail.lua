@@ -99,7 +99,7 @@ function Detail:paintStats(bb, x, base, w)
 end
 
 function Detail:statusText()
-    if self.state == "waiting" then return "Waiting for Wi-Fi… tap to cancel" end
+    if self.state == "waiting" then return (self.wifi_step or "Waiting for Wi-Fi…") .. " tap to cancel" end
     if self.state == "downloading" then
         return "Downloading… " .. (Logic.sizeText(self.bytes) or "0 KB") .. " · tap to cancel"
     end
@@ -208,6 +208,11 @@ function Detail:download()
             self:finish(ok, err, path)
         end)
         self:refresh()
+    end, function(step)
+        if self.closed or self.state ~= "waiting" then return end
+        self.wifi_step = step
+        self:refresh()
+        UIManager:forceRePaint()
     end)
 end
 

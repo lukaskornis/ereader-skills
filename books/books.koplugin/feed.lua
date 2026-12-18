@@ -173,6 +173,12 @@ function Feed:load(page_no, advance)
             if token == self.load_token and not self.closed and not loading.jobs[backup] then start(backup) end
         end
         UIManager:scheduleIn(RACE_S, loading.race)
+    end, function(step)
+        -- KOReader's Wi-Fi steps in the footer while this load waits for them.
+        if token ~= self.load_token or self.closed or not loading.wifi then return end
+        loading.wifi = step or true
+        self:loadingTick()
+        UIManager:forceRePaint()
     end)
 end
 
@@ -180,7 +186,7 @@ end
 function Feed:loadingText()
     local loading = self.loading
     if not loading then return nil end
-    if loading.wifi then return "Waiting for Wi-Fi…" end
+    if loading.wifi then return loading.wifi == true and "Waiting for Wi-Fi…" or loading.wifi end
     local name = function(source) return Logic.SOURCE_NAMES[source] or source end
     for _, source in ipairs(loading.order) do
         local j = loading.jobs[source]

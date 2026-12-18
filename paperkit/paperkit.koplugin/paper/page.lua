@@ -271,28 +271,27 @@ function Page:refresh()
     self:inputRefresh()
 end
 
+-- KOReader's scan and join messages show as a kit toast (paper/online.lua).
 function Page.toggleWifi(done)
     if not Device:hasWifiToggle() then return end
-    if NetworkMgr:isWifiOn() then NetworkMgr:disableWifi(done, true) else NetworkMgr:enableWifi(done, true) end
+    require("paper.online").run(function()
+        if NetworkMgr:isWifiOn() then NetworkMgr:disableWifi(done, true) else NetworkMgr:enableWifi(done, true) end
+    end)
 end
 
 -- The paper Networks page (paper/networks.lua). When Wi-Fi is off, KOReader turns it on, scans and joins a saved
--- network, then shows its network list with that scan: for that one call its list module is the paper page.
+-- network, then shows its network list with that scan: paper/online.lua makes that list the paper page and its
+-- messages a toast.
 function Page.showNetworks(done)
     local Networks = require("paper.networks")
     if NetworkMgr:isWifiOn() then
         Networks.show()
         return
     end
-    local MODULE = "ui/widget/networksetting"
-    local stock = package.loaded[MODULE]
-    package.loaded[MODULE] = { new = function(_, o)
-        return Networks:new{ list = o.network_list, done = o.connect_callback }
-    end }
-    NetworkMgr.wifi_toggle_long_press = true
-    local ok, err = pcall(NetworkMgr.toggleWifiOn, NetworkMgr, done, true, true)
-    package.loaded[MODULE] = stock
-    if not ok then error(err) end
+    require("paper.online").run(function()
+        NetworkMgr.wifi_toggle_long_press = true
+        NetworkMgr:toggleWifiOn(done, true, true)
+    end)
 end
 
 function Page:scheduleClock()

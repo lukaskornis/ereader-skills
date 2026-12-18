@@ -47,6 +47,7 @@ local Bookdrop = require("bookdrop")
 local Clock = require("paper.clock")
 local Keyboard = require("paper.keyboard")
 local Kit = require("paper.kit")
+local Online = require("paper.online")
 local Page = require("paper.page")
 local TimePick = require("paper.timepick")
 local Toast = require("paper.toast")
@@ -1214,7 +1215,7 @@ function ShelfWidget:askSendTo(book, text)
                 Toast.show("The code has 4 letters.", { timeout = 2 })
                 return self:askSendTo(book, typed)
             end
-            NetworkMgr:runWhenConnected(function() self:sendTo(book, key) end)
+            Online.whenConnected(function() self:sendTo(book, key) end)
         end,
     }
 end
@@ -1454,12 +1455,17 @@ function ShelfWidget:openSend()
     end
     self.send.status, self.send.icon = NetworkMgr:isWifiOn() and "Connecting to Wi-Fi…" or "Turning on Wi-Fi…", "wifi"
     self:refresh()
-    -- KOReader's Wi-Fi start blocks for a few seconds, so the status is on the panel first.
+    -- KOReader's Wi-Fi start blocks for a few seconds, so the status is on the panel first; its steps
+    -- ("Scanning for networks…") then take the status line.
     UIManager:forceRePaint()
-    NetworkMgr:runWhenConnected(function()
+    Online.whenConnected(function()
         if not self.show_send then return end
         self:setSendStatus(self.send.key and "Checking for books…" or "Getting a code from bookdrop.cc…", "refresh")
         self:sendTick()
+    end, function(step)
+        if not self.show_send then return end
+        self:setSendStatus(step or "Waiting for Wi-Fi…", "wifi")
+        UIManager:forceRePaint()
     end)
 end
 
@@ -1583,13 +1589,10 @@ function ShelfWidget:receive(name)
     end)
 end
 
--- The icon follows the network events, so it is also right when Wi-Fi changes elsewhere.
+-- The icon follows the network events, so it is also right when Wi-Fi changes elsewhere. KOReader's steps and
+-- result show as a kit toast.
 function ShelfWidget:toggleWifi()
-    if NetworkMgr:isWifiOn() then
-        NetworkMgr:toggleWifiOff()
-    else
-        NetworkMgr:toggleWifiOn()
-    end
+    Online.toggle()
 end
 
 function ShelfWidget:onNetworkConnected()

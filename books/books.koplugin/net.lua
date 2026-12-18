@@ -196,9 +196,10 @@ function Net.isConnected()
     return NetworkMgr:isConnected()
 end
 
---- Runs callback now when connected, else after the Wi-Fi comes up (KOReader's own prompt decides). Never when declined.
-function Net.whenConnected(callback)
-    NetworkMgr:runWhenConnected(callback)
+--- Runs callback now when connected, else after the Wi-Fi comes up (KOReader's own prompt decides, as a kit toast).
+--- Never when declined. status(text) gets KOReader's steps in words ("Scanning for networks…"), status(nil) at the end.
+function Net.whenConnected(callback, status)
+    require("paper.online").whenConnected(callback, status)
 end
 
 --- One catalogue page into path. on_tick(phase, bytes) while it runs: phase "connect" or "wait", bytes received so

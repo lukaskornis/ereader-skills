@@ -161,7 +161,7 @@ function Power.setSaving(on)
         G_reader_settings:makeTrue("shelf_power_save")
         UIManager:unschedule(Power.tick)
         if Device:hasFrontlight() then pd:turnOffFrontlight() end
-        if NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOff(nil, true) end
+        if NetworkMgr:isWifiOn() then require("paper.online").run(function() NetworkMgr:toggleWifiOff(nil, true) end) end
         writeGovernor(Profile.saving_governor)
     else
         local restore = G_reader_settings:readSetting("shelf_power_restore") or {}
@@ -169,7 +169,9 @@ function Power.setSaving(on)
         G_reader_settings:delSetting("shelf_power_restore")
         writeGovernor(G_reader_settings:nilOrTrue("cpu_performance") and "performance" or Profile.saving_governor)
         if restore.light then powerd():turnOnFrontlight() end
-        if restore.wifi and not NetworkMgr:isWifiOn() then NetworkMgr:toggleWifiOn(nil, false, true) end
+        if restore.wifi and not NetworkMgr:isWifiOn() then
+            require("paper.online").run(function() NetworkMgr:toggleWifiOn(nil, false, true) end)
+        end
         Power.wants_light = nil
         Power.tick()
     end

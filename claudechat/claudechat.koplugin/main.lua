@@ -10,7 +10,6 @@ book they start a new chat about the passage.
 ]]
 local DataStorage = require("datastorage")
 local JSON = require("json")
-local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local ffi = require("ffi")
@@ -27,6 +26,7 @@ if not package.path:find("paperkit.koplugin", 1, true) then
     package.path = PLUGINS .. "paperkit.koplugin/?.lua;" .. package.path
 end
 local Keyboard = require("paper.keyboard")
+local Online = require("paper.online")
 local Toast = require("paper.toast")
 
 local HEADER = "<!--claudechat "
@@ -484,7 +484,7 @@ function ClaudeChat:send(file, chat, prompt, label, choice)
         saveConfig(cfg)
         G_reader_settings:flush()
     end
-    NetworkMgr:runWhenOnline(function()
+    Online.whenOnline(function()
         self:streamReply(file, chat, prompt, label, cfg, choice)
     end)
 end
