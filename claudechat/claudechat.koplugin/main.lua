@@ -65,6 +65,8 @@ local FRAME_S = 0.05
 local DISSOLVE_RATE = 1600
 local DISSOLVE_SPAN_S = 0.14
 local DISSOLVE_LAG_S = 1.0
+-- "dissolve", "letter" or "word": how new text appears behind the pen.
+local REVEAL_MODE = "dissolve"
 -- Wait after each failed attempt; the last entry is just the pause before giving up.
 local RETRY_DELAYS_S = { 2, 4, 8, 16, 0 }
 local MODELS = { { id = "haiku", text = "Haiku" }, { id = "sonnet", text = "Sonnet" }, { id = "opus", text = "Opus" } }
@@ -627,7 +629,8 @@ function ChatView:dissolveInto(old)
     if not self.dissolve then
         old:_render()
         local w, h = box.bb:getWidth(), box.bb:getHeight()
-        local d = Dissolve.new(w, h, ffi.cast("uint8_t*", old.bb.data), old.bb.stride, os.time())
+        local d = Dissolve.new(w, h, ffi.cast("uint8_t*", old.bb.data), old.bb.stride, os.time(),
+            self.reveal_mode or REVEAL_MODE)
         self.dissolve = d
         self.dissolve_bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8, d.shown, w)
         self.dissolve_frame = function() self:dissolveFrame() end
@@ -657,7 +660,7 @@ function ChatView:dissolveFrame()
         Screen.bb:blitFrom(self.dissolve_bb, ox + box.x0, oy + y0, box.x0, y0, w, h)
         refresh(Screen, ox + box.x0, oy + y0, w, h)
     end
-    if changed then push(changed, Screen.refreshA2) end
+    if changed then push(changed, d.exact and Screen.refreshUI or Screen.refreshA2) end
     for _, line in ipairs(cleaned or {}) do push(line, Screen.refreshUI) end
     if d:busy() or d:cleaning() then
         UIManager:scheduleIn(FRAME_S, self.dissolve_frame)

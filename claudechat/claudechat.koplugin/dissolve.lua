@@ -34,7 +34,8 @@ local function bw(v)
 end
 
 -- w, h: buffer size in pixels. first: the page as it is on screen now, as w*h bytes, row pitch `stride`.
-function Dissolve.new(w, h, first, stride, seed)
+-- mode: "dissolve" (pixels fizzle in), "letter" or "word" (each pops in whole when the pen reaches it).
+function Dissolve.new(w, h, first, stride, seed, mode)
     assert(w > 0 and h > 0, "dissolve needs a non-empty area")
     local n = w * h
     local self = setmetatable({
@@ -53,6 +54,11 @@ function Dissolve.new(w, h, first, stride, seed)
         clock = 1,
         tail = 0,
         clean_s = 1.3,
+        mode = mode or "dissolve",
+        -- Letters and words land in their final greys at once (refreshed without A2), so they need no cleaning.
+        exact = mode == "letter" or mode == "word",
+        col_ink = ffi.new("uint8_t[?]", w),
+        col_t = ffi.new("double[?]", w),
     }, Dissolve)
     self.noise = self:noiseTile()
     self:copyIn(self.shown, first, stride)
@@ -107,6 +113,32 @@ function Dissolve:noiseTile()
     return tile
 end
 
+-- Fills col_t over the band: every column of a piece (a letter, or a word in "word" mode) gets the time the pen
+-- reaches the piece's left edge. Pieces are split by blank columns of new ink; a word needs a gap of about a space.
+function Dissolve:pieceTimes(b, base, per_px)
+    local w, shown, target, pending, ink = self.w, self.shown, self.target, self.pending, self.col_ink
+    for x = b.x0, b.x1 do ink[x] = 0 end
+    for y = b.y0, b.y1 do
+        local row = y * w
+        for x = b.x0, b.x1 do
+            local i = row + x
+            if pending[i] == 0 and bw(target[i]) ~= bw(shown[i]) then ink[x] = 1 end
+        end
+    end
+    local min_gap = self.mode == "word" and math.max(3, math.floor((b.y1 - b.y0 + 1) * 0.18)) or 1
+    local t = base + b.x0 * per_px
+    local gap = min_gap
+    for x = b.x0, b.x1 do
+        if ink[x] == 0 then
+            gap = gap + 1
+        else
+            if gap >= min_gap then t = base + x * per_px end
+            gap = 0
+        end
+        self.col_t[x] = t
+    end
+end
+
 function Dissolve:push(idx, y, t)
     if self.queue_n == self.queue_cap then
         local cap = self.queue_cap * 2
@@ -128,6 +160,7 @@ function Dissolve:setTarget(src, stride, rate, span, max_lag)
     assert(rate > 0 and span >= 0 and max_lag > MIN_SWEEP_S, "dissolve timings out of range")
     local w, h = self.w, self.h
     local shown, target, pending = self.shown, self.target, self.pending
+    local exact = self.exact
     -- Pass 1: rows with new differences, grouped into lines with their x extent. A row the same as in the
     -- last target has nothing new: its differences are already queued.
     local bands = {}
@@ -140,7 +173,7 @@ function Dissolve:setTarget(src, stride, rate, span, max_lag)
             ffi.copy(target + row, src + y * stride, w)
             for x = 0, w - 1 do
                 local i = row + x
-                if pending[i] == 0 and bw(target[i]) ~= bw(shown[i]) then
+                if pending[i] == 0 and (exact and target[i] ~= shown[i] or bw(target[i]) ~= bw(shown[i])) then
                     if x0 < 0 then x0 = x end
                     x1 = x
                 end
@@ -171,21 +204,26 @@ function Dissolve:setTarget(src, stride, rate, span, max_lag)
     local sweep = total / rate
     if start + sweep - clock > max_lag then sweep = clock + max_lag - start end
     self.tail = start + sweep
-    -- Pass 2: reveal time from the pixel's place along the lines, delayed by the noise under it.
+    -- Pass 2: reveal time from the pixel's place along the lines, delayed by the noise under it, or in "letter"
+    -- and "word" mode the time of the pen reaching the letter or word the pixel belongs to.
     local noise = self.noise
     local per_px = sweep / total
+    local col_t = self.col_t
+    local whole = self.mode ~= "dissolve"
     local count = 0
     for _, b in ipairs(bands) do
         local base = start + (b.offset - b.x0) * per_px
+        if whole then self:pieceTimes(b, base, per_px) end
         for y = b.y0, b.y1 do
             local row = y * w
             local noise_row = bit.band(y, TILE_MASK) * TILE
             for x = b.x0, b.x1 do
                 local i = row + x
-                if pending[i] == 0 and bw(target[i]) ~= bw(shown[i]) then
+                if pending[i] == 0 and (exact and target[i] ~= shown[i] or bw(target[i]) ~= bw(shown[i])) then
                     pending[i] = 1
                     self.row_pending[y] = self.row_pending[y] + 1
-                    self:push(i, y, base + x * per_px + noise[noise_row + bit.band(x, TILE_MASK)] * span)
+                    local t = whole and col_t[x] or base + x * per_px + noise[noise_row + bit.band(x, TILE_MASK)] * span
+                    self:push(i, y, t)
                     count = count + 1
                 end
             end
@@ -195,14 +233,14 @@ function Dissolve:setTarget(src, stride, rate, span, max_lag)
 end
 
 -- Moves the animation clock toward `now` (real seconds) and reveals every pixel due. Returns the box that
--- changed (for an A2 refresh) or nil, then a list of line boxes turned back to grey (each for a non-flashing
+-- changed (for an A2 refresh, or a grey one in letter and word mode) or nil, then a list of line boxes turned back to grey (each for a non-flashing
 -- refresh) or nil.
 function Dissolve:step(now)
     if self.last_now then
         self.clock = self.clock + math.max(0, math.min(now - self.last_now, MAX_STEP_S))
     end
     self.last_now = now
-    local clock, w = self.clock, self.w
+    local clock, w, exact = self.clock, self.w, self.exact
     local shown, target, pending = self.shown, self.target, self.pending
     local row_pending, row_revealed = self.row_pending, self.row_revealed
     local qi, qy, qt = self.queue_idx, self.queue_y, self.queue_t
@@ -211,10 +249,14 @@ function Dissolve:step(now)
     for k = 0, self.queue_n - 1 do
         local i, y, t = qi[k], qy[k], qt[k]
         if t <= clock then
-            shown[i] = bw(target[i])
             pending[i] = 0
             row_pending[y] = row_pending[y] - 1
-            row_revealed[y] = clock
+            if exact then
+                shown[i] = target[i]
+            else
+                shown[i] = bw(target[i])
+                row_revealed[y] = clock
+            end
             local x = i - y * w
             if x < x0 then x0 = x end
             if x > x1 then x1 = x end
