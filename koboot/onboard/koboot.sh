@@ -52,6 +52,10 @@ fi
 # The boot spinner is stopped first: rcS started it, Nickel would have, and it would keep drawing over KOReader.
 pkill -f /etc/init.d/on-animator.sh
 killall pickel-imx pickel 2>/dev/null
+# Nickel also turns off the LED the boot left blinking; same writes as KOReader's _NTXChargingLEDToggle(false).
+LIT=/sys/devices/platform/pmic_light.1/lit
+[ -e "$LIT" ] || LIT=/sys/devices/platform/ntx_led/lit
+[ -e "$LIT" ] && for ch in 3 4 5; do echo "ch $ch" > "$LIT"; echo "cur 1" > "$LIT"; echo "dc 0" > "$LIT"; done
 echo $((failed + 1)) > "$CRASHES"
 sync
 log "start KOReader directly (attempt $((failed + 1)))"
